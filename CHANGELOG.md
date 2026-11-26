@@ -7,6 +7,12 @@ the OS version.
 ## Unreleased
 
 ### Added
+- **mCode Studio in the Fruit Store** (0.1.1, `Mengkungkao/mCode`): AI
+  embedded development on the device: Claude Code writes firmware, mCode
+  builds and flashes ESP32 and Arduino boards over USB, with a desktop IDE in
+  the browser. Needs `python3-pil`; development tools (Claude Code, Arduino
+  CLI, PlatformIO, esptool) are installed from inside the app. The hourly
+  catalogue sync follows its later releases.
 - **mDisplay in the Fruit Store** (0.1.1, `Mengkungkao/mDisplay`): galaxies,
   night skies, auroras and a galaxy projector on the HDMI screen, with the
   Whisplay LCD as its remote. It needs a desktop session on the HDMI screen
