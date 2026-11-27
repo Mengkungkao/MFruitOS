@@ -28,8 +28,17 @@ the OS version.
 
   The system setup now also grants NetworkManager's hotspot permissions,
   installs `dnsmasq-base`, adds a DNS rule so phones find the page, and lets
-  the launcher (only the launcher) answer on port 80. Not yet tried on a
-  board (KI-23).
+  the launcher (only the launcher) answer on port 80.
+
+  On a Wi-Fi chip whose driver stops sending as a hotspot, the hotspot goes
+  down within seconds, the previous network comes back, and Hotspot Setup
+  says *Not available* on that chip from then on. This is the case on the
+  Orange Pi Zero 2W's UWE5622: phones see the network but cannot join, and
+  its firmware crashes when the hotspot starts during a scan (KI-23).
+  - The first start no longer scans just before.
+  - If the Wi-Fi does not come back, the screen offers a restart.
+  - A failed start shows NetworkManager's reason instead of its
+    "journalctl" hint.
 - **mCode Studio in the Fruit Store** (0.1.1, `Mengkungkao/mCode`): AI
   embedded development on the device: Claude Code writes firmware, mCode
   builds and flashes ESP32 and Arduino boards over USB, with a desktop IDE in

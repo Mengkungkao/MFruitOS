@@ -41,6 +41,9 @@ def subtitle(os) -> str:
     service = os.hotspot
     if service.running() or service.state in (hotspot.CONNECTED, hotspot.FAILED):
         return STATUS_TEXT.get(service.state, service.state)
+    available = service.available()
+    if available is not None and not available[0]:
+        return "Not available on this device"
     return "Scan a code with a phone"
 
 
@@ -75,16 +78,27 @@ class HotspotScreen(Screen):
                 self.os.push(HotspotOptionsScreen(self.os))
             elif state == hotspot.CONNECTED:
                 self.os.pop()
+            elif state == hotspot.UNAVAILABLE and service.wifi_lost:
+                self._offer_restart()
             elif state in (hotspot.FAILED, hotspot.UNAVAILABLE):
                 service.retry()
             return True
         return False
 
+    def _offer_restart(self) -> None:
+        """The chip stopped and took the Wi-Fi with it: a restart is the way back."""
+        self.os.push(confirm(self.os, "Restart?",
+                             "The Wi-Fi chip stopped working; a restart brings the Wi-Fi back. "
+                             "Running apps are closed.", "Restart",
+                             lambda: self.os.power_shutdown(reboot=True), danger=False))
+
     def footer_hints(self) -> list:
         """Only what a press does in this state."""
-        state = self.os.hotspot.state
+        service = self.os.hotspot
+        state = service.state
         select = {hotspot.READY: "options", hotspot.CONNECTED: "done",
-                  hotspot.FAILED: "try again", hotspot.UNAVAILABLE: "check again"}.get(state)
+                  hotspot.FAILED: "try again",
+                  hotspot.UNAVAILABLE: "restart" if service.wifi_lost else "check again"}.get(state)
         hints = []
         for gesture, label in self.os.hints(select=select or "select"):
             if label == "next":

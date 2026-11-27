@@ -8,10 +8,12 @@ the radio and nmcli's answers); the page runs as a real HTTP server on
 from __future__ import annotations
 
 import http.client
+import json
 import logging
 import os
 import queue
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -134,6 +136,57 @@ class ParsingTests(unittest.TestCase):
         self.assertIn("dnsmasq", hotspot.describe_ap_failure(
             "Error: Connection activation failed: (17) Shared connection service failed"))
 
+    def test_the_reason_not_nmcli_s_hint(self):
+        # nmcli's own output after a failed activation (Orange Pi, 2026-11-27):
+        # the screen showed the hint line instead of the reason.
+        failed = ("Error: Connection activation failed: (1) Unknown reason\n"
+                  "Hint: use 'journalctl -xe NM_CONNECTION=4c1620ef-d080-427d-8f3b-2b0e4d0c5f11 "
+                  "+ NM_DEVICE=wlan0' to get more details.\n ")
+        self.assertEqual(hotspot.describe_ap_failure(failed),
+                         "Hotspot did not start: (1) Unknown reason")
+        self.assertEqual(hotspot.describe_failure("Home", failed),
+                         "Could not join Home: (1) Unknown reason")
+        self.assertEqual(hotspot.nmcli_reason("Error: Timeout expired (30 seconds)"),
+                         "Timeout expired (30 seconds)")
+        self.assertEqual(hotspot.nmcli_reason(""), "")
+
+    def test_the_kernel_s_transmit_timeouts_and_the_chip(self):
+        sys_net = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, sys_net, True)
+        for queue_name, value in (("tx-0", "2\n"), ("tx-1", "1\n"), ("rx-0", None)):
+            os.makedirs(os.path.join(sys_net, "wlan0", "queues", queue_name))
+            if value is not None:
+                with open(os.path.join(sys_net, "wlan0", "queues", queue_name, "tx_timeout"),
+                          "w", encoding="ascii") as fp:
+                    fp.write(value)
+        self.assertEqual(hotspot.tx_timeouts("wlan0", sys_net), 3)
+        self.assertIsNone(hotspot.tx_timeouts("wlan1", sys_net))
+        self.assertIsNone(hotspot.tx_timeouts("", sys_net))
+        os.makedirs(os.path.join(sys_net, "drivers", "unisoc_wifi"))
+        os.makedirs(os.path.join(sys_net, "wlan0", "device"))
+        os.symlink(os.path.join(sys_net, "drivers", "unisoc_wifi"),
+                   os.path.join(sys_net, "wlan0", "device", "driver"))
+        self.assertEqual(hotspot.chip_identity("wlan0", sys_net),
+                         f"unisoc_wifi {os.uname().release}")
+        self.assertEqual(hotspot.chip_identity("wlan1", sys_net),
+                         f"unknown-driver {os.uname().release}")
+
+    def test_a_damaged_stall_record_is_ignored(self):
+        state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, state, True)
+        path = os.path.join(state, hotspot.STALL_FILE)
+        chip = lambda device: "unisoc_wifi 6.1.31"           # noqa: E731
+        for content in ("{not json", "[]", '{"stalled": []}', '{"stalled": {"device": 3}}',
+                        '{"stalled": {"device": "", "chip": "unisoc_wifi 6.1.31"}}'):
+            with open(path, "w", encoding="utf-8") as fp:
+                fp.write(content)
+            self.assertFalse(hotspot.stalled_before(state, "wlan0", chip), content)
+        with open(path, "w", encoding="utf-8") as fp:
+            json.dump({"stalled": {"device": "wlan0", "chip": "unisoc_wifi 6.1.31"}}, fp)
+        self.assertTrue(hotspot.stalled_before(state, "wlan0", chip))
+        self.assertTrue(hotspot.stalled_before(state, "", chip))
+        self.assertFalse(hotspot.stalled_before(state, "wlan1", chip))
+
     def test_phones_from_the_arp_table(self):
         with tempfile.NamedTemporaryFile("w", delete=False) as fp:
             fp.write("IP address       HW type     Flags       HW address            Mask     Device\n"
@@ -179,6 +232,7 @@ class FakeNmcli:
         self.active = "u-home"
         self.next_uuid = 0
         self.scanned_as_ap = False
+        self.cache_empty = False         # NetworkManager knows no network until a scan
 
     # ------------------------------------------------------------ helpers
     def _ap_active(self) -> bool:
@@ -215,6 +269,8 @@ class FakeNmcli:
             if self._ap_active():
                 self.scanned_as_ap = True
                 return self.fail("Error: Scanning not allowed while in AP mode.", 10)
+            if self.cache_empty and args[-2:] == ["--rescan", "no"]:
+                return self.ok("")
             return self.ok("".join(f"{s.replace(':', chr(92) + ':')}:{sig}:{sec}\n"
                                    for s, (sig, sec) in self.in_range.items()))
         if args == ["-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show", "--active"]:
@@ -330,18 +386,25 @@ class ServiceTests(TempHomeTestCase):
         self.phones = 0
         self.clock = FakeClock()
         self.settings = Settings(None)
+        self.tx_timeouts = 0                 # the kernel's count for wlan0's transmit queues
+        self.chip = "unisoc_wifi 6.1.31-sun50iw9"
+        self.service = self.make_service()
+        self.changes = []
+        self.service.on_change = lambda: self.changes.append(self.service.state)
 
+    def make_service(self):
+        """A service as the launcher makes one (a new one: a restarted launcher)."""
         def portal_factory(address, ports, **hooks):
             made = FakePortal(address, ports, **hooks)
             self.portals.append(made)
             return made
-        self.service = hotspot.HotspotService(
+        service = hotspot.HotspotService(
             self.paths, self.settings, self.loop.post, self.loop.call_later,
             nm=hotspot.NetworkManager(self.nm), portal_factory=portal_factory,
-            stations=lambda device: self.phones, clock=self.clock)
-        self.changes = []
-        self.service.on_change = lambda: self.changes.append(self.service.state)
-        self.addCleanup(self.service.close)
+            stations=lambda device: self.phones, clock=self.clock,
+            tx_stalls=lambda device: self.tx_timeouts, chip=lambda device: self.chip)
+        self.addCleanup(service.close)
+        return service
 
     def ready(self):
         return self.loop.pump(lambda: self.service.state == hotspot.READY)
@@ -387,6 +450,96 @@ class ServiceTests(TempHomeTestCase):
         restore = self.nm.commands("up", "u-home")[-1]
         self.assertEqual(restore[:3], ["nmcli", "-w", "0"])  # NetworkManager carries on
         self.assertEqual(self.nm.active, "u-home")
+
+    def stall(self, service):
+        """The kernel's watchdog finds the chip's transmit queue stuck."""
+        self.tx_timeouts += 1
+        self.assertGreaterEqual(self.loop.fire("_poll_stations"), 1)
+        self.assertTrue(self.loop.pump(lambda: service.state == hotspot.UNAVAILABLE))
+
+    def test_a_chip_that_stops_sending_is_taken_down_and_not_offered_again(self):
+        # Orange Pi Zero 2W (unisoc_wifi), 2026-11-27: "transmit queue 0 timed
+        # out" 2 s after the hotspot came up; phones saw it and could not join,
+        # and after a few minutes the chip could not rejoin the router.
+        self.tx_timeouts = 3                             # earlier ones do not count
+        self.service.want("screen")
+        self.assertTrue(self.ready())
+        self.assertEqual(self.loop.fire("_poll_stations"), 1)
+        self.assertEqual(self.service.state, hotspot.READY)
+        self.stall(self.service)
+        self.assertEqual(self.service.detail, hotspot.STALL_REASON)
+        self.assertEqual(self.ap_profiles(), [])
+        self.assertTrue(self.portals[0].stopped)
+        restore = self.nm.commands("up", "u-home")[-1]
+        self.assertEqual(restore[:3], ["nmcli", "-w", str(hotspot.JOIN_WAIT_SEC)])
+        self.assertEqual(self.nm.active, "u-home")
+        self.assertEqual(self.loop.fire("_poll_stations"), 0)    # the poll ended with it
+        self.assertEqual(self.service.available(), (False, hotspot.STALL_REASON))
+        with open(os.path.join(self.paths.state_dir, hotspot.STALL_FILE), encoding="utf-8") as fp:
+            record = json.load(fp)["stalled"]
+        self.assertEqual((record["device"], record["chip"], record["transmit_timeouts"]),
+                         ("wlan0", self.chip, 1))
+        adds = len(self.nm.commands("connection", "add"))
+        # Opened again, or after a restart: never a hotspot on this chip again,
+        # and never opened by itself (the runtime asks available()).
+        self.service.unwant("screen")
+        self.service.want("screen")
+        self.assertTrue(self.loop.pump(lambda: self.service.state == hotspot.UNAVAILABLE))
+        restarted = self.make_service()
+        self.assertEqual(restarted.available(), (False, hotspot.STALL_REASON))
+        restarted.want("screen")
+        self.assertTrue(self.loop.pump(lambda: restarted.state == hotspot.UNAVAILABLE))
+        self.assertEqual(restarted.detail, hotspot.STALL_REASON)
+        self.assertEqual(len(self.nm.commands("connection", "add")), adds)
+        self.assertEqual(self.ap_profiles(), [])
+
+    def test_the_first_start_does_not_ask_the_chip_for_a_scan(self):
+        # Orange Pi Zero 2W, 2026-11-27 23:51: an access point started 0.5 s
+        # after a scan crashed the Wi-Fi firmware; started without one, it did not.
+        self.service.want("screen")
+        self.assertTrue(self.ready())
+        calls = [" ".join(c) for c in self.nm.calls]
+        add = next(i for i, c in enumerate(calls) if "connection add" in c)
+        before = [c for c in calls[:add] if "SSID,SIGNAL,SECURITY" in c]
+        self.assertTrue(before)
+        self.assertTrue(all(c.endswith("--rescan no") for c in before), before)
+        self.assertEqual([n.ssid for n in self.service.networks], ["Home", "Cafe"])
+
+    def test_a_scan_only_when_network_manager_knows_no_network(self):
+        self.nm.cache_empty = True
+        self.service.want("screen")
+        self.assertTrue(self.ready())
+        self.assertTrue(self.nm.commands("SSID,SIGNAL,SECURITY", "--rescan", "yes"))
+        self.assertEqual([n.ssid for n in self.service.networks], ["Home", "Cafe"])
+
+    def test_a_restart_is_offered_when_the_wifi_does_not_come_back(self):
+        self.service.want("screen")
+        self.assertTrue(self.ready())
+        del self.nm.in_range["Home"]                     # the chip cannot find it any more
+        self.stall(self.service)
+        self.assertTrue(self.service.wifi_lost)
+        self.assertEqual(self.service.detail, f"{hotspot.STALL_REASON} {hotspot.WIFI_LOST}")
+        self.service.unwant("screen")                    # leaving the screen forgets it
+        self.assertFalse(self.service.wifi_lost)
+        self.assertEqual(self.service.detail, hotspot.STALL_REASON)
+
+    def test_a_new_driver_or_kernel_gets_another_chance(self):
+        self.service.want("screen")
+        self.assertTrue(self.ready())
+        self.stall(self.service)
+        self.chip = "unisoc_wifi 6.6.0-sun50iw9"         # a system update brought another kernel
+        restarted = self.make_service()
+        self.assertIsNone(restarted.available())
+        restarted.want("screen")
+        self.assertTrue(self.loop.pump(lambda: restarted.state == hotspot.READY))
+
+    def test_without_the_kernel_s_count_nothing_is_decided(self):
+        self.tx_timeouts = None                          # no queues/tx-*/tx_timeout
+        self.service.want("screen")
+        self.assertTrue(self.ready())
+        self.assertEqual(self.loop.fire("_poll_stations"), 1)
+        self.assertEqual(self.service.state, hotspot.READY)
+        self.assertFalse(os.path.exists(os.path.join(self.paths.state_dir, hotspot.STALL_FILE)))
 
     def test_a_phone_joining_is_seen(self):
         self.service.want("screen")
@@ -589,10 +742,14 @@ class PortalTests(unittest.TestCase):
     def setUp(self):
         self.view = dict(self.VIEW)
         self.connects = []
+        self.connected = threading.Event()     # on_connect runs on the server's thread
         self.requests = []
+
+        def on_connect(*args):
+            self.connects.append(args)
+            self.connected.set()
         self.portal = portal.Portal("127.0.0.1", (0,), view=lambda: self.view,
-                                    on_connect=lambda *a: self.connects.append(a),
-                                    on_request=self.requests.append)
+                                    on_connect=on_connect, on_request=self.requests.append)
         self.addCleanup(self.portal.stop)
 
     def request(self, method, path, body=None, host=None):
@@ -635,6 +792,8 @@ class PortalTests(unittest.TestCase):
                                       {"network": "<b>Neighbour</b>", "password": "hunter2222"})
         self.assertEqual(response.status, 200)
         self.assertIn("Joining &lt;b&gt;Neighbour&lt;/b&gt;", page)
+        # The answer is complete before the hand-over, so wait for it.
+        self.assertTrue(self.connected.wait(5))
         self.assertEqual(self.connects, [("<b>Neighbour</b>", "hunter2222", False)])
 
     def test_choices_that_cannot_work_are_explained_on_the_page(self):
@@ -650,12 +809,17 @@ class PortalTests(unittest.TestCase):
                 self.assertIn(message, page)
         self.assertEqual(self.connects, [])
 
+    def handed_over(self, body):
+        """POST a choice and wait until the page has handed it over."""
+        self.connected.clear()
+        self.request("POST", "/connect", body)
+        self.assertTrue(self.connected.wait(5))
+
     def test_saved_open_and_other_networks(self):
-        self.request("POST", "/connect", {"network": "Home"})                 # saved: no password
-        self.request("POST", "/connect", {"network": "Cafe", "password": "ignored1"})
-        self.request("POST", "/connect", {"network": portal.OTHER, "other": " Attic ",
-                                          "password": "password1"})
-        self.request("POST", "/connect", {"network": portal.OTHER, "other": "Home"})
+        self.handed_over({"network": "Home"})                                 # saved: no password
+        self.handed_over({"network": "Cafe", "password": "ignored1"})
+        self.handed_over({"network": portal.OTHER, "other": " Attic ", "password": "password1"})
+        self.handed_over({"network": portal.OTHER, "other": "Home"})
         self.assertEqual(self.connects, [("Home", "", False), ("Cafe", "", False),
                                          ("Attic", "password1", True), ("Home", "", False)])
 
@@ -699,7 +863,7 @@ class RuntimeHotspotTests(TempHomeTestCase):
         self.rt._booting = False
         self.service = Mock(state="off", detail="", wanted=set(), paused=set(), url="",
                             ssid="mFruit-1A2B", password="k7m2xq9p2x", stations=0,
-                            page_seen=False, error="", networks=[])
+                            page_seen=False, error="", networks=[], wifi_lost=False)
         self.service.available.return_value = None
         self.service.running.return_value = False
         self.service.credentials.return_value = ("mFruit-1A2B", "k7m2xq9p2x")
@@ -749,6 +913,21 @@ class RuntimeHotspotTests(TempHomeTestCase):
         self.offline_refresh(2000.0 + 121)
         self.assertEqual(len(self.screens()), 1)
 
+    def test_a_chip_recorded_as_stalled_is_never_opened_by_itself(self):
+        from mfruitos.launcher.runtime import Runtime
+        with open(os.path.join(self.paths.state_dir, hotspot.STALL_FILE), "w",
+                  encoding="utf-8") as fp:
+            json.dump({"stalled": {"device": "wlan-test",
+                                   "chip": hotspot.chip_identity("wlan-test")}}, fp)
+        rt = Runtime(self.paths, ROOT, socket_path=self.tmp + "/none2.sock",
+                     input_dir=helpers.NO_INPUT_DEVICES)
+        self.addCleanup(rt.hotspot.close)
+        self.assertEqual(rt.hotspot.available(), (False, hotspot.STALL_REASON))
+        self.rt.hotspot = rt.hotspot                      # the real service, as built at start
+        self.offline_refresh(1000.0)
+        self.offline_refresh(1000.0 + 400)
+        self.assertEqual(self.screens(), [])
+
     def test_it_does_not_open_over_an_app_another_page_or_when_not_wanted(self):
         from mfruitos.launcher.ui.screens.settings import SettingsScreen
         self.offline_refresh(1000.0)
@@ -787,6 +966,10 @@ class RuntimeHotspotTests(TempHomeTestCase):
         self.rt.push(wifi)
         row = next(i for i in wifi.items() if i.label == "Hotspot Setup")
         self.assertEqual(row.resolve("subtitle"), "Scan a code with a phone")
+        self.service.available.return_value = (False, hotspot.STALL_REASON)
+        unavailable = next(i for i in wifi.items() if i.label == "Hotspot Setup")
+        self.assertEqual(unavailable.resolve("subtitle"), "Not available on this device")
+        self.service.available.return_value = None
         wifi.ssid = "Home"
         row.action()
         self.assertIsInstance(self.rt.router.top, MessageScreen)
@@ -824,6 +1007,27 @@ class RuntimeHotspotTests(TempHomeTestCase):
         self.service.state = "connected"
         screen.handle("select")
         self.assertEqual(self.screens(), [])
+
+    def test_the_screen_offers_a_restart_when_the_wifi_was_lost(self):
+        from mfruitos.launcher.ui.screens.dialogs import MessageScreen
+        from mfruitos.launcher.ui.screens.hotspot import HotspotScreen
+        self.rt.power_shutdown = Mock()
+        screen = HotspotScreen(self.rt)
+        self.rt.push(screen)
+        self.service.state = "unavailable"
+        self.assertIn("check again", [label for _, label in screen.footer_hints()])
+        self.service.wifi_lost = True
+        self.assertIn("restart", [label for _, label in screen.footer_hints()])
+        screen.handle("select")
+        self.service.retry.assert_not_called()
+        dialog = self.rt.router.top
+        self.assertIsInstance(dialog, MessageScreen)
+        self.assertEqual(dialog.actions[0].kind, "back")  # Cancel first: a stray select is safe
+        self.rt.pop()
+        self.rt.power_shutdown.assert_not_called()
+        screen.handle("select")
+        self.rt.router.top.actions[1].action()
+        self.rt.power_shutdown.assert_called_once_with(reboot=True)
 
     @unittest.skipIf(cv2 is None, "OpenCV not installed")
     def test_the_codes_on_the_screen_can_be_read(self):

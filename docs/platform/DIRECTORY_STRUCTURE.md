@@ -124,6 +124,7 @@ Physical device validation (level 5) is a recorded procedure, not a test file
 │                               pending-installs.json (apps queued by install.sh --radio),
 │                               bundled-updates.json (bundled app versions tried),
 │                               keys.sock, power.sock, sugar-wifi-conf.json (generated),
+│                               hotspot.json (a Wi-Fi chip that stopped sending as a hotspot),
 │                               pisugar-services-disabled (PiSugar
 │                               services the installer stopped), boot and update markers
 └── system/

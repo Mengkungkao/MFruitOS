@@ -1164,9 +1164,9 @@ on whisplay-daemon). Current module ownership is mapped in
 - No polling where an event exists. The bounded exceptions are the launch
   monitor (the daemon has no early-launch-failure event; bounded by the
   daemon's pending timeout), app clean-up checks after exit, and the
-  hotspot's check for joined phones (no event exists; only while the hotspot
-  is up, [ADR 0016](ADR/0016-hotspot-wifi-setup.md)). Keep their bounds and
-  cancellation.
+  hotspot's check for joined phones and a stalled chip (no event exists; only
+  while the hotspot is up, [ADR 0016](ADR/0016-hotspot-wifi-setup.md)). Keep
+  their bounds and cancellation.
 - Dependencies: Python standard library and Pillow on the platform side.
   Justify any addition with target-board RAM, start-up time and maintenance
   cost (Part I §8).

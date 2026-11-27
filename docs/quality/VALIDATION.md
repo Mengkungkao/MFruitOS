@@ -141,6 +141,7 @@ hotspot*. Afterwards read `~/.whisplay-os/logs/launcher.log` (`Hotspot` lines).
 | H8 | While the screen is open, open an app from Home (Home gesture first) | the hotspot stops while the app runs; Settings → Wi-Fi → Choose a network scans normally |
 | H9 | `sudo systemctl restart whisplay-os` while the hotspot runs | after the restart `mfruit-hotspot` is gone and the saved network comes back |
 | H10 | Hotspot options → New password; Scan again | code 1 changes; a phone on the hotspot rejoins after *Scan again*; the list has fresh networks |
+| H11 | Orange Pi Zero 2W (UWE5622), connected to a network: Hotspot Setup → Start | code 1 appears, then within about 10 s *Bringing the Wi-Fi back* and *No hotspot on this device* with *This Wi-Fi chip stops sending as a hotspot*; the network is back without a restart (`Hotspot: bringing back … (back)` in the launcher log; no `WCN Assert` in `journalctl -k`); `~/.whisplay-os/state/hotspot.json` names `unisoc_wifi` and the kernel; after a restart the Wi-Fi page row says *Not available on this device* and nothing opens by itself when offline. If the network does not come back, the screen offers a restart (record what `journalctl -k` says first) |
 
 ## What a record contains
 

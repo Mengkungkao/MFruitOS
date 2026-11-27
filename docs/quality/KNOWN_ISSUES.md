@@ -271,17 +271,68 @@ boot). Not known: whether reseating it, another PiSugar 3 or USB power
 straight to the board changes that. Diagnose with `dmesg | grep "Ctlr Error"`
 (readable without root on these boards).
 
-### KI-23 Wi-Fi setup from a hotspot not tried on a board
+### KI-23 Wi-Fi setup from a hotspot: the Orange Pi Zero 2W's chip cannot serve it
 
 IMPLEMENTED and AUTOMATED 2026-11-27
-([ADR 0016](../platform/ADR/0016-hotspot-wifi-setup.md)); the boards were
-unreachable, so nothing was run on one. Unknown until checked (H1–H10 in
-[Validation](VALIDATION.md#hardware-checklist--wi-fi-from-a-hotspot)):
-whether the Orange Pi Zero 2W's Wi-Fi chip (UWE5622) offers access point
-mode through NetworkManager, whether WPA2 with `pmf disable` comes up on the
-Pi Zero 2 W's brcmfmac, how long the switch back to the home network takes,
-and how iOS and Android behave with the DNS rule and port 80. If a chip has
-no access point mode the screen says so and nothing is changed.
+([ADR 0016](../platform/ADR/0016-hotspot-wifi-setup.md#chips-that-stop-sending)).
+Tried on the Orange Pi Zero 2W (192.168.0.130; Ubuntu 22.04, kernel
+6.1.31-sun50iw9, NetworkManager 1.36.6, wpa_supplicant 2.10, chip UWE5622 with
+driver `unisoc_wifi`) on 2026-11-27/28:
+
+- **Problem:** the hotspot comes up (NetworkManager: activated, dnsmasq
+  running, the network visible with WPA2/CCMP), but no phone can join it
+  (owner, five tries). After mFruit OS's hotspot went down, the chip could
+  neither rejoin the router nor make the hotspot again until the board
+  restarted (five times).
+- **Evidence** (`~/hotspot-watch/`, `~/hotspot-exp/` on the board):
+  - Started 0.5 s after a scan (as mFruit OS did), wpa_supplicant's own
+    channel check before an access point was refused ("Reject scan trigger
+    since one is already pending"). One second later the Wi-Fi firmware
+    crashed: `WCN Assert in rf_marlin.c line 1016, pri20_offset ==
+    NO_OFFSET`. Every command to the chip failed after that, and after the
+    hotspot went down the interface stayed in AP mode. Reproduced on purpose
+    (E1, 23:51).
+  - Started straight from the connected network, with no scan of ours, the
+    channel check ran and the firmware did not crash (E2, 23:49; probe,
+    21:57). The board rejoined the router in 4 s. Even then the kernel logged
+    one `NETDEV WATCHDOG: wlan0 (unisoc_wifi): transmit queue 0 timed out`
+    seconds after the start.
+  - The owner's phone could not join such a cleanly started hotspot either
+    (00:10). The log of that run was lost because the board was switched off
+    before it reached the disk, so the phone side is the owner's report only.
+  - The same transmit timeout with `hostapd` on an Orange Pi Zero 3 (same
+    chip and kernel) is reported on the Armbian forum.
+- **Root cause:** the chip's driver and firmware do not work as an access
+  point. The firmware crash is triggered by a refused channel check; the
+  transmit stall happens on every start.
+- **Protection:**
+  - The first start takes NetworkManager's list of networks and no longer
+    asks the chip for a scan just before. A fresh scan happens only when
+    NetworkManager knows no network.
+  - While mFruit OS's hotspot is up it reads the kernel's count
+    (`/sys/class/net/<device>/queues/tx-*/tx_timeout`). A rise takes the
+    hotspot down at once and waits for the previous network. The chip is
+    recorded (driver and kernel) in `~/.whisplay-os/state/hotspot.json`.
+  - From then on the screen says *Not available*, and the hotspot is never
+    started or opened by itself on that chip until the driver or kernel
+    changes.
+  - If the previous network does not come back, the screen says so and
+    offers a restart.
+- **Verified on the board** (2026-11-28 00:26,
+  [record](records/2026-11-28-hotspot-orange-pi.md)):
+  - Started with `mfruitctl hotspot start`, the stall was seen 3 s after the
+    start. The hotspot went down, `diswifi5G` was back 2.5 s later, and
+    there was no firmware crash.
+  - The chip was recorded, and a restarted launcher reported the hotspot
+    unavailable without trying it.
+- **Not verified:**
+  - The same from the screen by hand, and the restart offer on the board.
+  - It is not proven that the first start, without a scan of ours, never
+    meets a scan NetworkManager starts by itself. That is most likely while
+    the device is offline, when NetworkManager scans periodically; then the
+    restart offer is the way back.
+  - Not tried at all: the Pi Zero 2 W (brcmfmac; board unreachable), and iOS
+    and Android with the DNS rule and port 80.
 
 ## Physical checks outstanding
 

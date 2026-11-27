@@ -1,7 +1,10 @@
 # ADR 0016: Wi-Fi setup from a hotspot, with QR codes on the screen
 
-Status: Accepted 2026-11-27 (owner's request). IMPLEMENTED and AUTOMATED;
-NOT VERIFIED on a device (checklist H1–H10 in
+Status: Accepted 2026-11-27 (owner's request). IMPLEMENTED and AUTOMATED.
+On the Orange Pi Zero 2W the chip's driver cannot serve a hotspot; its
+protection is DEVICE VERIFIED there ([below](#chips-that-stop-sending), KI-23,
+[record](../../quality/records/2026-11-28-hotspot-orange-pi.md)). The hotspot
+itself is NOT VERIFIED on any device (checklist H1–H11 in
 [Validation](../../quality/VALIDATION.md#hardware-checklist--wi-fi-from-a-hotspot)).
 
 ## Context
@@ -141,6 +144,58 @@ The constraints:
     (nmcli, installers, apps' hooks) do not inherit it.
   - `uninstall.sh` removes the DNS rule.
 
+### Chips that stop sending
+
+Found on the Orange Pi Zero 2W the day this was built (UWE5622, driver
+`unisoc_wifi`, kernel 6.1.31; [KI-23](../../quality/KNOWN_ISSUES.md)).
+
+**What happens.** No phone can join its hotspot. Two things were seen in the
+board's logs:
+
+- **A transmit stall.** Seconds after every start the kernel logs `transmit
+  queue 0 timed out`. The chip still announces the network, so phones see
+  it, but they cannot join.
+- **A firmware crash.** Started while a scan was still running,
+  wpa_supplicant's channel check before an access point is refused, and the
+  Wi-Fi firmware crashes (`WCN Assert … pri20_offset`). After that the chip
+  can neither rejoin the router nor make a hotspot until the board restarts.
+
+The scan in question was mFruit OS's own, made just before the start. With
+*Opens by itself*, one Wi-Fi drop on the Home screen would strand such a
+device.
+
+**Decisions:**
+
+- **No scan of ours right before the first start.** The list comes from
+  NetworkManager's cache (`nmcli … --rescan no`). A fresh scan happens only
+  when NetworkManager knows no network.
+  - *Scan again* and the recheck still scan before starting again. They only
+    happen on a chip that kept its hotspot up.
+- **The check while up.** The kernel counts transmit stalls per queue
+  (`/sys/class/net/<device>/queues/tx-*/tx_timeout`, readable without
+  root). `_bring_up` reads the count before the start, and the station check
+  (every 3 s, only while the hotspot is up) reads it again. On a rise:
+  1. The hotspot goes down at once.
+  2. The service waits up to 45 s for the previous network, so it knows
+     whether it came back.
+  3. The chip is recorded in `~/.whisplay-os/state/hotspot.json` (device,
+     driver, kernel release).
+  4. The screen says *Not available: this Wi-Fi chip stops sending as a
+     hotspot*.
+- **A restart when the Wi-Fi is lost.** If the previous network did not come
+  back (the firmware may have crashed), the screen adds *The Wi-Fi did not
+  come back: restart the device*. Select then asks before restarting through
+  the launcher's safe power-off path.
+- **Remembered per chip.** While the record matches the device's driver and
+  kernel, the service reports the hotspot unavailable from launcher start.
+  - It is neither started nor opened by itself; the screen shows the reason,
+    and *Check again* re-reads the record.
+  - A system update that brings another driver or kernel makes the record
+    stale, and the chip gets another try. Deleting the file also allows one
+    more try ([Troubleshooting](../../quality/TROUBLESHOOTING.md)).
+- **No list of bad drivers.** A device is marked only after its own hotspot
+  stalled. No driver name is in the code.
+
 ## Alternatives
 
 - **Only the Wi-Fi app or Phone Setup.** These stay available. Typing with one
@@ -180,10 +235,13 @@ The constraints:
   left the hotspot by then.
 - A newly typed password for a saved network leaves the older profile in
   place.
-- The station check reads `/proc/net/arp` every 3 s while the hotspot is up.
-  This is a third bounded poll next to the two in
-  [Part II](../DEVELOPMENT_RULES.md#ui-thread-workers-and-resources), because
-  no event says a phone joined.
+- The station check reads `/proc/net/arp` and the transmit-timeout count
+  every 3 s while the hotspot is up. This is a third bounded poll next to the
+  two in [Part II](../DEVELOPMENT_RULES.md#ui-thread-workers-and-resources),
+  because no event says a phone joined or that the chip stopped sending.
+- On a chip whose driver stops sending as an access point (the Orange Pi
+  Zero 2W), Wi-Fi setup from a hotspot is not available; Choose a network
+  and Phone Setup remain.
 
 ## Compatibility
 
@@ -202,7 +260,7 @@ access point mode shows *Not available* and is never opened by itself.
 
 ## Validation
 
-`tests/test_hotspot.py`, 45 tests:
+`tests/test_hotspot.py`, 56 tests:
 
 - QR codes decoded with OpenCV, including from the rendered screen in both
   themes;
@@ -216,13 +274,20 @@ access point mode shows *Not available* and is never opened by itself.
   - saved networks retried only without a phone;
   - unavailable chips and a failing hotspot cleaned up;
   - paused under apps, new password, rescan, leftover profile, close;
+  - a chip that stops sending: down at once, previous network waited for,
+    recorded, never started again (also after a restart), another chance
+    with a new driver or kernel, nothing decided without the kernel's count,
+    a restart offered when the Wi-Fi did not come back;
+  - no scan of ours before the first start unless NetworkManager knows no
+    network;
+  - nmcli's reason shown instead of its "journalctl" hint;
 - the page over real HTTP: escaping, captive redirects, checks, the answer
   before the hand-over, body cap, port fallback;
 - the runtime: steering, opening by itself, not over apps or pages, the
   control command, the Wi-Fi page, buttons per state;
 - settings and capability masks.
 
-Nine negative controls fail when their protection is removed (recorded in
+Twenty-two negative controls fail when their protection is removed (recorded in
 `CONTINUE.md`). `tests/test_install_setup.py` covers the polkit actions, the
 DNS rule and dnsmasq, the launcher capability, uninstall and offline packs.
-On a device: H1–H10 in [Validation](../../quality/VALIDATION.md).
+On a device: H1–H11 in [Validation](../../quality/VALIDATION.md).

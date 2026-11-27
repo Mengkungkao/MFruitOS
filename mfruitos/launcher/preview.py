@@ -104,6 +104,7 @@ class _SampleHotspot:
         self.error = values.get("error", "")
         self.joining, self.connected_to, self.connected_ip = "Home Wi-Fi", "Home Wi-Fi", "192.168.1.20"
         self.stations, self.page_seen = values.get("stations", 0), False
+        self.wifi_lost = values.get("wifi_lost", False)
         self.wanted, self.paused = set(), set()
         self.on_change = lambda: None
 
@@ -335,6 +336,11 @@ def run_preview(outdir: str | None) -> int:
         rt.hotspot = _SampleHotspot("off", detail="")
         page = settings.WifiScreen(rt)
         shot("67-wifi-settings", page)
+        from mfruitos.system import hotspot as hotspot_service
+        rt.hotspot = _SampleHotspot(
+            "unavailable", wifi_lost=True,
+            detail=f"{hotspot_service.STALL_REASON} {hotspot_service.WIFI_LOST}")
+        shot("68-hotspot-chip-stopped", hotspot_screen.HotspotScreen(rt))
 
         if outdir:
             os.makedirs(outdir, exist_ok=True)

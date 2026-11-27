@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import os
 import queue
@@ -43,6 +44,8 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import Callable, Optional
+
+from mfruitos.system.settings import atomic_write_json
 
 log = logging.getLogger("mfruitos.hotspot")
 
@@ -62,6 +65,10 @@ AP_WAIT_SEC = 30
 SCAN_TIMEOUT_SEC = 30
 SAVED_TRIES = 2
 STOP_WAIT_SEC = 8.0
+STALL_FILE = "hotspot.json"         # in the state directory: chips that stopped sending
+STALL_REASON = ("This Wi-Fi chip stops sending as a hotspot, so phones cannot join it. "
+                "Use Choose a network or Phone Setup.")
+WIFI_LOST = "The Wi-Fi did not come back: restart the device."
 
 # States, as the screen shows them.
 OFF, UNAVAILABLE, STARTING, READY, CONNECTING, CHECKING, CONNECTED, STOPPING, FAILED = (
@@ -228,6 +235,19 @@ AUTH_FAILURES = ("secrets were required", "802.1x supplicant", "802-11-wireless-
                  "no secrets", "invalid passphrase", "wrong password")
 
 
+def nmcli_reason(message: str) -> str:
+    """The reason in an nmcli error: its ``Error:`` line, without the
+    ``Hint: use 'journalctl …'`` line nmcli prints after a failed activation."""
+    lines = [line.strip() for line in message.splitlines()]
+    lines = [line for line in lines if line and not line.startswith("Hint:")]
+    for line in lines:
+        if line.startswith("Error:"):
+            reason = line[len("Error:"):].strip()
+            prefix = "Connection activation failed:"
+            return reason[len(prefix):].strip() if reason.startswith(prefix) else reason
+    return lines[0] if lines else ""
+
+
 def describe_failure(ssid: str, message: str) -> str:
     """What the screen and the page say when joining ``ssid`` failed."""
     lowered = message.lower()
@@ -239,8 +259,8 @@ def describe_failure(ssid: str, message: str) -> str:
         return "Not allowed: apply the system setup (Settings > General > Software Update)"
     if "timeout" in lowered or "timed out" in lowered:
         return f"{ssid} did not answer in time"
-    short = message.replace("Error: ", "").strip().splitlines()
-    return f"Could not join {ssid}: {short[0][:60]}" if short else f"Could not join {ssid}"
+    reason = nmcli_reason(message)
+    return f"Could not join {ssid}: {reason[:60]}" if reason else f"Could not join {ssid}"
 
 
 def describe_ap_failure(message: str) -> str:
@@ -249,8 +269,8 @@ def describe_ap_failure(message: str) -> str:
         return "Not allowed: apply the system setup (Settings > General > Software Update)"
     if "shared connection service" in lowered or "dnsmasq" in lowered:
         return "NetworkManager could not share the network: dnsmasq-base missing?"
-    short = message.replace("Error: ", "").strip().splitlines()
-    return f"Hotspot did not start: {short[-1][:60]}" if short else "Hotspot did not start"
+    reason = nmcli_reason(message)
+    return f"Hotspot did not start: {reason[:60]}" if reason else "Hotspot did not start"
 
 
 def count_stations(device: str, path: str = "/proc/net/arp") -> int:
@@ -275,6 +295,54 @@ def count_stations(device: str, path: str = "/proc/net/arp") -> int:
         if complete and parts[3] != "00:00:00:00:00:00":
             count += 1
     return count
+
+
+def tx_timeouts(device: str, sys_net: str = "/sys/class/net") -> Optional[int]:
+    """How often the kernel's watchdog found ``device``'s transmit queues
+    stuck (``queues/tx-*/tx_timeout``, readable without root); None when
+    the kernel does not say. A chip whose driver stops sending as an access
+    point keeps announcing the network, but no phone can join it."""
+    base = os.path.join(sys_net, device, "queues")
+    try:
+        names = os.listdir(base) if device else []
+    except OSError:
+        return None
+    total, seen = 0, False
+    for name in names:
+        if not name.startswith("tx-"):
+            continue
+        try:
+            with open(os.path.join(base, name, "tx_timeout"), encoding="ascii") as fp:
+                total += int(fp.read().strip() or "0")
+            seen = True
+        except (OSError, ValueError):
+            continue
+    return total if seen else None
+
+
+def chip_identity(device: str, sys_net: str = "/sys/class/net") -> str:
+    """``<driver> <kernel release>``: what a stalled-chip record is about, so
+    a new driver or kernel is given another chance."""
+    try:
+        driver = os.path.basename(os.readlink(os.path.join(sys_net, device, "device", "driver")))
+    except OSError:
+        driver = "unknown-driver"
+    return f"{driver} {os.uname().release}"
+
+
+def stalled_before(state_dir: str, device: str = "", chip: Callable = chip_identity) -> bool:
+    """The chip of ``device`` (any device when empty), with the same driver
+    and kernel, stopped sending as a hotspot here before
+    (``<state>/hotspot.json``; deleting the file allows another try)."""
+    try:
+        with open(os.path.join(state_dir, STALL_FILE), encoding="utf-8") as fp:
+            record = json.load(fp).get("stalled") or {}
+    except (OSError, ValueError, AttributeError):
+        return False
+    recorded = record.get("device") if isinstance(record, dict) else None
+    if not isinstance(recorded, str) or not recorded or (device and recorded != device):
+        return False
+    return record.get("chip") == chip(recorded)
 
 
 # ============================================================ running nmcli
@@ -348,13 +416,16 @@ class NetworkManager:
         return active_wifi(self.run("-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show",
                                     "--active").stdout, device)
 
-    def scan(self, device: str) -> list:
-        """A fresh scan when NetworkManager allows one (it refuses a second
-        sweep within seconds), else its cache."""
+    def scan(self, device: str, fresh: bool = True) -> list:
+        """``fresh``: a new scan when NetworkManager allows one (it refuses a
+        second sweep within seconds), else its cache. Not ``fresh``: only
+        the networks NetworkManager already knows; the chip is not asked."""
         fields = ("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list", "ifname", device)
-        result = self.run(*fields, "--rescan", "yes", timeout=SCAN_TIMEOUT_SEC)
-        if result.returncode != 0:
-            result = self.run(*fields, "--rescan", "no", timeout=10)
+        if fresh:
+            result = self.run(*fields, "--rescan", "yes", timeout=SCAN_TIMEOUT_SEC)
+            if result.returncode == 0:
+                return parse_networks(result.stdout)
+        result = self.run(*fields, "--rescan", "no", timeout=10)
         return parse_networks(result.stdout) if result.returncode == 0 else []
 
     def uuids(self) -> list:
@@ -400,9 +471,11 @@ class NetworkManager:
             "wifi-sec.pmf", "disable")
         uuid = added_uuid(result.stdout)
         if result.returncode != 0 or not uuid:
+            log.warning("Hotspot: nmcli could not add the profile: %s", self.message(result)[:300])
             raise HotspotError(describe_ap_failure(self.message(result)))
         up = self.run("-w", AP_WAIT_SEC, "connection", "up", "uuid", uuid, timeout=AP_WAIT_SEC + 15)
         if up.returncode != 0:
+            log.warning("Hotspot: nmcli could not start it: %s", self.message(up)[:300])
             self.stop_ap(uuid)
             raise HotspotError(describe_ap_failure(self.message(up)))
         return uuid
@@ -498,7 +571,8 @@ class HotspotService:
 
     def __init__(self, paths, settings, post: Callable, call_later: Callable, nm=None,
                  portal_factory=None, stations: Callable = count_stations,
-                 clock: Callable = time.monotonic):
+                 clock: Callable = time.monotonic, tx_stalls: Callable = tx_timeouts,
+                 chip: Callable = chip_identity):
         self.paths = paths
         self.settings = settings
         self.post = post
@@ -507,6 +581,8 @@ class HotspotService:
         self.portal_factory = portal_factory or _default_portal
         self.stations_reader = stations
         self.clock = clock
+        self.tx_stalls = tx_stalls
+        self.chip = chip
         self.on_change: Callable[[], None] = lambda: None
         self.state = OFF
         self.detail = ""
@@ -524,6 +600,7 @@ class HotspotService:
         self.connected_ip = ""
         self.stations = 0              # phones on the hotspot
         self.page_seen = False         # the setup page was opened
+        self.wifi_lost = False         # after a stall the previous network did not come back
         self._running = False
         self._finished = False         # joined a network: stays off until left
         self._failed = False
@@ -533,6 +610,7 @@ class HotspotService:
         self._last_activity = 0.0
         self._poll_timer = None
         self._recheck_timer = None
+        self._tx_base: Optional[int] = None    # transmit timeouts before the hotspot came up
         self._view: dict = {"networks": [], "error": "", "ssid": "", "state": OFF}
         self._jobs: queue.Queue = queue.Queue()
         self._worker: Optional[threading.Thread] = None
@@ -540,11 +618,32 @@ class HotspotService:
         self._w_profile = ""
         self._w_previous = None        # the client profile to bring back on leaving
         self._w_portal = None
+        # A chip that stopped sending here before is not offered again (nor
+        # opened by itself) until its driver or the kernel changes.
+        if self.stalled_before():
+            self.capability = (False, STALL_REASON)
 
     # ------------------------------------------------------------ queries
     def available(self):
         """(ok, reason) once probed, None before."""
         return self.capability
+
+    # ------------------------------------------------------------ chips that stop sending
+    def _stall_path(self) -> str:
+        return os.path.join(self.paths.state_dir, STALL_FILE)
+
+    def stalled_before(self, device: str = "") -> bool:
+        return stalled_before(self.paths.state_dir, device, self.chip)
+
+    def _record_stall(self, device: str, count: int) -> None:
+        """Worker thread: remember the chip (a small atomic write)."""
+        record = {"stalled": {"device": device, "chip": self.chip(device),
+                              "transmit_timeouts": count,
+                              "date": time.strftime("%Y-%m-%dT%H:%M:%S%z")}}
+        try:
+            atomic_write_json(self._stall_path(), record)
+        except OSError as exc:
+            log.warning("Hotspot: could not record the stalled chip: %s", exc)
 
     def credentials(self) -> tuple:
         name = self.settings.get("hotspot.name") or default_name()
@@ -579,7 +678,7 @@ class HotspotService:
     def unwant(self, reason: str) -> None:
         self.wanted.discard(reason)
         if not self.wanted:
-            self._finished = self._failed = False
+            self._finished = self._failed = self.wifi_lost = False
             self.error = ""
         self._reconcile()
 
@@ -623,7 +722,7 @@ class HotspotService:
 
     def _idle_state(self) -> tuple:
         if self.capability is not None and not self.capability[0]:
-            return UNAVAILABLE, self.capability[1]
+            return UNAVAILABLE, self.capability[1] + (f" {WIFI_LOST}" if self.wifi_lost else "")
         if self._failed:
             return FAILED, self.detail
         if self._finished:
@@ -679,9 +778,11 @@ class HotspotService:
 
     # ------------------------------------------------------------ loop-thread results
     def _ready(self, generation: int, device: str, networks: list, url: str,
-               credentials: tuple, saved_count: int, error: str) -> None:
+               credentials: tuple, saved_count: int, error: str,
+               tx_base: Optional[int] = None) -> None:
         if not self._current(generation):
             return
+        self._tx_base = tx_base
         self._device, self.networks, self.url = device, networks, url
         self.ssid, self.password = credentials          # what the hotspot really uses
         self._saved_count, self.error = saved_count, error
@@ -727,10 +828,16 @@ class HotspotService:
 
     # ------------------------------------------------------------ timers (loop thread)
     def _poll_stations(self) -> None:
-        """Bounded: only while the hotspot is up (no event says a phone joined)."""
+        """Bounded: only while the hotspot is up (no event says a phone
+        joined, nor that the chip stopped sending)."""
         self._poll_timer = None
         if not self._running or self.state != READY:
             return
+        if self._tx_base is not None:
+            stalls = self.tx_stalls(self._device)
+            if stalls is not None and stalls > self._tx_base:
+                self._chip_stalled(stalls - self._tx_base)
+                return
         count = self.stations_reader(self._device)
         if count:
             self._last_activity = self.clock()
@@ -738,6 +845,42 @@ class HotspotService:
             self.stations = count
             self.on_change()
         self._poll_timer = self.call_later(STATION_POLL_SEC, self._poll_stations)
+
+    def _chip_stalled(self, count: int) -> None:
+        """The kernel found the chip's transmit queue stuck while it is the
+        access point: phones see the network but cannot join, and the longer
+        it stays up the less such a chip is able to join a network again
+        (Orange Pi Zero 2W, KI-23). Down at once, previous network back,
+        never offered again with this driver and kernel."""
+        device = self._device
+        log.warning("Hotspot: the Wi-Fi chip stopped sending as a hotspot (%d transmit "
+                    "timeout(s) on %s, %s); taking it down, not offered again", count, device,
+                    self.chip(device))
+        self.capability = (False, STALL_REASON)
+        self._running = False
+        self._cancel_timers()
+        self._next_generation()
+        self._set(STOPPING, "Bringing the Wi-Fi back")
+
+        def job():
+            self._record_stall(device, count)
+            back = None
+            try:
+                self._teardown_ap()
+                back = self._restore_previous(JOIN_WAIT_SEC)
+            except Exception as exc:      # isolation boundary: stopping must finish
+                log.exception("Hotspot: stopping after the stall: %s", exc)
+            self.post(lambda: self._after_stall(back))
+        self._submit(job)
+
+    def _after_stall(self, back: Optional[bool]) -> None:
+        """Loop thread. ``back`` False: the previous network did not come
+        back -- the chip's firmware may have crashed; only a restart helps."""
+        self.wifi_lost = back is False
+        if self.wifi_lost:
+            log.warning("Hotspot: the Wi-Fi did not come back after the stall; "
+                        "a restart of the device is offered")
+        self._stopped()
 
     def _arm_recheck(self, delay: float) -> None:
         if self._recheck_timer is not None:
@@ -836,13 +979,20 @@ class HotspotService:
     def _start_job(self, generation: int, credentials: tuple) -> None:
         def job():
             ok, reason, device = self.nm.probe()
+            if ok and self.stalled_before(device):
+                ok, reason = False, STALL_REASON
             if not ok:
                 self.post(lambda: self._unavailable(generation, reason))
                 return
             self.post(lambda: setattr(self, "capability", (True, "")))
             if self._w_previous is None and not self._w_profile:
                 self._w_previous = self.nm.active(device)
-            networks = self.nm.scan(device)     # before the chip becomes an access point
+            # Before the chip becomes an access point; NetworkManager's list
+            # first. An access point started while a scan of ours was still
+            # running crashed the Orange Pi Zero 2W's Wi-Fi firmware (its own
+            # channel check was refused; KI-23), so a fresh scan only when
+            # NetworkManager knows no network.
+            networks = self.nm.scan(device, fresh=False) or self.nm.scan(device)
             saved = self.nm.profiles()
             self._mark_saved(networks, saved)
             self._bring_up(generation, device, networks, len(saved), credentials, "")
@@ -852,6 +1002,7 @@ class HotspotService:
                   credentials: tuple, error: str) -> None:
         ssid, password = credentials
         self.nm.remove_ours()
+        tx_base = self.tx_stalls(device)      # the chip may stall as soon as it switches
         self._w_profile = self.nm.start_ap(device, ssid, password)
         address = self.nm.address(device) or AP_ADDRESS
         try:
@@ -864,7 +1015,7 @@ class HotspotService:
         url = page_url(address, portal.port)
         log.info("Hotspot %r up on %s; setup page %s", ssid, device, url)
         self.post(lambda: self._ready(generation, device, networks, url, credentials, saved_count,
-                                      error))
+                                      error, tx_base))
 
     def _connect_job(self, generation: int, device: str, network: Network, password: str,
                      hidden: bool, credentials: tuple) -> None:
@@ -908,11 +1059,11 @@ class HotspotService:
             self._bring_up(generation, device, networks, len(saved), credentials, "")
         self._guarded(generation, job)()
 
-    def _stop_job(self, restore: bool) -> None:
+    def _stop_job(self, restore: bool, wait: int = 0) -> None:
         try:
             self._teardown_ap()
             if restore:
-                self._restore_previous()
+                self._restore_previous(wait)
         except Exception as exc:          # isolation boundary: stopping must finish
             log.exception("Hotspot: stopping: %s", exc)
         self.post(self._stopped)
@@ -926,13 +1077,19 @@ class HotspotService:
             self.nm.stop_ap(profile)
             log.info("Hotspot down")
 
-    def _restore_previous(self) -> None:
+    def _restore_previous(self, wait: int = 0) -> Optional[bool]:
+        """``wait`` 0: NetworkManager carries on by itself; more: the log
+        says whether the network really came back."""
         previous, self._w_previous = self._w_previous, None
         if previous is None:
-            return            # NetworkManager's own autoconnect picks a saved network
-        ok, message = self.nm.up(previous.uuid, "", wait=0)
-        log.info("Hotspot: bringing back %r%s", previous.name,
-                 "" if ok else f" failed: {message[:120]}")
+            return None       # NetworkManager's own autoconnect picks a saved network
+        ok, message = self.nm.up(previous.uuid, "", wait=wait)
+        if ok:
+            log.info("Hotspot: bringing back %r%s", previous.name, " (back)" if wait else "")
+        else:
+            log.warning("Hotspot: bringing back %r failed: %s", previous.name,
+                        nmcli_reason(message)[:120])
+        return ok
 
     @staticmethod
     def _mark_saved(networks: list, saved: list) -> None:
@@ -985,6 +1142,10 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     nm = NetworkManager()
     ok, reason, device = nm.probe()
+    if ok:
+        from mfruitos.paths import resolve_paths
+        if stalled_before(resolve_paths().state_dir, device):
+            ok, reason = False, STALL_REASON
     if args.command == "probe":
         print(f"{device or '-'}: {'can make a hotspot' if ok else reason}; name {default_name()}")
         return 0 if ok else 1
