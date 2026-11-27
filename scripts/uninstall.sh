@@ -58,7 +58,8 @@ if [ -f "$OS_HOME/state/pisugar-services-disabled" ]; then
 fi
 sudo rm -f /etc/sudoers.d/whisplay-os /usr/local/bin/mfruitctl \
   /etc/polkit-1/rules.d/49-mfruit-wifi.rules \
-  /etc/polkit-1/localauthority/50-local.d/49-mfruit-wifi.pkla
+  /etc/polkit-1/localauthority/50-local.d/49-mfruit-wifi.pkla \
+  /etc/NetworkManager/dnsmasq-shared.d/mfruit-hotspot.conf
 if [ -f /etc/systemd/system/mfruit-radio-setup.service ]; then
   # The LoRa module's boot check (scripts/setup-radio.sh, install.sh); the
   # module keeps its settings, the shared radio files stay.

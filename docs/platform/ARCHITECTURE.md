@@ -50,6 +50,7 @@ framebuffer and decides which app runs.
 | LCD, backlight, RGB LED, button | whisplay-daemon |
 | Battery board (PiSugar): readings, safe shutdown, board settings, clock, power cut after power-off | mFruit OS power service (`mfruit-power.service`, [ADR 0012](ADR/0012-own-power-management.md)) |
 | Wi-Fi from a phone (when PiSugar's sugar-wifi-conf runs, its config and key, putting Bluetooth back) | mFruit OS launcher (`system/wifi_setup.py`, [ADR 0013](ADR/0013-phone-wifi-setup.md)); the tool itself is PiSugar's, unmodified |
+| Wi-Fi setup from a hotspot (when the chip is an access point, its profile, the setup page, joining the chosen network, bringing the previous one back) | mFruit OS launcher (`system/hotspot.py`, `system/portal.py`, `system/qr.py`, [ADR 0016](ADR/0016-hotspot-wifi-setup.md)) through NetworkManager (`nmcli`) |
 | Foreground app, framebuffer sessions, starting app processes | whisplay-daemon |
 | Which app may start, and when (launch sessions) | mFruit OS `ApplicationManager` |
 | Launch gate, run records, stopping app process groups | mFruit OS `mfruit-run` + `AppLifecycle` |

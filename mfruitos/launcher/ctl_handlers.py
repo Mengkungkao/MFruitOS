@@ -263,6 +263,28 @@ def _wifi_setup(rt, args):
             "paused_by": sorted(service.paused), "mode": rt.settings.get("wifi_setup.mode")}
 
 
+def _hotspot(rt, args):
+    """Wi-Fi setup from a hotspot over SSH: start/stop it (as its screen
+    does) or show its state, name, password and setup page. Starting it ends
+    an SSH session that runs over the same Wi-Fi."""
+    action = args.get("action", "status")
+    service = rt.hotspot
+    if action == "start":
+        service.want("remote")
+    elif action == "stop":
+        service.unwant("remote")
+    elif action != "status":
+        return {"ok": False, "error": "action must be start, stop or status"}
+    name, password = service.credentials()
+    available = service.available()
+    return {"ok": True, "state": service.state, "detail": service.detail,
+            "available": None if available is None else available[0],
+            "name": service.ssid or name, "password": password, "url": service.url,
+            "phones": service.stations, "error": service.error,
+            "wanted_by": sorted(service.wanted), "paused_by": sorted(service.paused),
+            "mode": rt.settings.get("hotspot.mode")}
+
+
 def _system_setup(rt, args):
     """mfruitctl system-setup apply: the same job as Settings > Software Update."""
     if rt.tasks.busy("jobs"):
@@ -281,6 +303,7 @@ COMMANDS = {
     "sideload": _sideload, "catalog": _catalog, "jobs": _jobs, "restart": _restart,
     "app.background": _app_background,
     "wifi-setup": _wifi_setup,
+    "hotspot": _hotspot,
     "system-setup": _system_setup,
     "uninstall": lambda rt, args: _package_action(rt, args, "uninstall"),
     "delete": lambda rt, args: _package_action(rt, args, "delete"),

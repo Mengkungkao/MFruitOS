@@ -253,6 +253,14 @@ def _battery(p: _Pen):
     p.rrect(0.16, 0.38, 0.56, 0.62, 0.03, fill=True)
 
 
+def _qr(p: _Pen):
+    for x, y in ((0.12, 0.12), (0.58, 0.12), (0.12, 0.58)):
+        p.rrect(x, y, x + 0.3, y + 0.3, 0.04, width=int(p.s * 0.07))
+        p.rrect(x + 0.1, y + 0.1, x + 0.2, y + 0.2, 0.01, fill=True)
+    for x, y in ((0.6, 0.6), (0.76, 0.76), (0.6, 0.8), (0.8, 0.6)):
+        p.rrect(x, y, x + 0.1, y + 0.1, 0.01, fill=True)
+
+
 def _dot(p: _Pen):
     p.circle(0.5, 0.5, 0.3, fill=True)
 
@@ -266,7 +274,7 @@ ICONS = {
     "down": _arrow_down, "chevron": _chevron, "back": _back, "trash": _trash,
     "play": _play, "stop": _stop, "bolt": _bolt, "warning": _warning, "package": _box,
     "search": _search, "rollback": _rollback, "list": _list, "lock": _lock, "dot": _dot,
-    "battery": _battery,
+    "battery": _battery, "qr": _qr,
 }
 
 

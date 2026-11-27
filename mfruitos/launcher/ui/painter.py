@@ -14,6 +14,7 @@ from mfruitos.launcher.ui.theme import SCREEN_H, SCREEN_W, Color, Theme, tile_co
 
 log = logging.getLogger("mfruitos.ui")
 _LANCZOS = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+_NEAREST = getattr(getattr(Image, "Resampling", Image), "NEAREST")
 
 
 @lru_cache(maxsize=64)
@@ -132,6 +133,21 @@ class Painter:
         self.rounded((x, y, x + width, y + size + 7), (size + 7) // 2, fill=bg)
         self.text(x + 6, y + 3, text, size, "semibold", fg)
         return width
+
+    def qr(self, modules, x: int, y: int, scale: int, quiet: int = 2) -> int:
+        """A QR code (``modules[y][x]`` True = dark), black on white with its
+        quiet zone, top-left at (x, y); returns its side in pixels. Phone
+        cameras need the white border and sharp module edges, whatever the theme."""
+        count = len(modules) + 2 * quiet
+        code = Image.new("L", (count, count), 255)
+        pixels = code.load()
+        for row, line in enumerate(modules):
+            for col, dark in enumerate(line):
+                if dark:
+                    pixels[col + quiet, row + quiet] = 0
+        side = count * scale
+        self.image.paste(code.resize((side, side), _NEAREST).convert("RGB"), (x, y))
+        return side
 
     def spinner(self, cx: int, cy: int, radius: int, phase: int, color: Color | None = None):
         start = (phase * 45) % 360

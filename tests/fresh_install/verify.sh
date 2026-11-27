@@ -20,7 +20,7 @@ echo "==> checks"
 expect "no network in this container (offline)" bash -c '! getent hosts github.com'
 expect "install log: packages came from the offline pack" grep -q "from the offline pack" ~/install.log
 expect "install log: asks for the reboot" grep -q "installed; reboot to finish the setup" ~/install.log
-for pkg in python3-pil python3-venv network-manager python3-spidev python3-libgpiod python3-numpy \
+for pkg in python3-pil python3-venv network-manager dnsmasq-base python3-spidev python3-libgpiod python3-numpy \
     python3-smbus alsa-utils i2c-tools device-tree-compiler libasound2-plugins sox make gcc \
     fonts-dejavu-core bluez python3-dbus python3-gi; do
   expect "package $pkg installed" package_installed "$pkg"
@@ -62,6 +62,9 @@ expect "Wi-Fi permission: polkit rule" test -f /etc/polkit-1/rules.d/49-mfruit-w
 if [ "$(pkaction --version 2>/dev/null | awk '{ print $NF }')" = 0.105 ]; then
   expect "  and as .pkla for polkit 0.105" sudo test -f /etc/polkit-1/localauthority/50-local.d/49-mfruit-wifi.pkla
 fi
+expect "  it lets the launcher make the setup hotspot" sudo grep -q wifi.share.protected /etc/polkit-1/rules.d/49-mfruit-wifi.rules
+expect "hotspot DNS rule for NetworkManager's dnsmasq" grep -qx 'address=/#/10.42.0.1' /etc/NetworkManager/dnsmasq-shared.d/mfruit-hotspot.conf
+expect "launcher may open port 80 (setup page)" grep -qx AmbientCapabilities=CAP_NET_BIND_SERVICE /etc/systemd/system/whisplay-os.service
 # systemd refuses a unit naming a group that does not exist (216/GROUP).
 for unit in whisplay-daemon.service whisplay-os.service mfruit-power.service; do
   expect "$unit names only existing groups" bash -c \

@@ -70,6 +70,10 @@ and storage paths remain stable for compatibility with existing installations.
 - **Wi-Fi from a phone** — Settings → Wi-Fi → Phone Setup runs PiSugar's
   sugar-wifi-conf so the PiSugar app can set the Wi-Fi over Bluetooth, with
   a key made for this device ([ADR 0013](docs/platform/ADR/0013-phone-wifi-setup.md)).
+- **Wi-Fi from a hotspot** — without a network, the device becomes a Wi-Fi
+  hotspot and shows a QR code: scan it with any phone, pick the network on
+  the page that opens and type its password (Settings → Wi-Fi → Hotspot
+  Setup; [ADR 0016](docs/platform/ADR/0016-hotspot-wifi-setup.md)).
 - **Keyboard** — plug in a USB keyboard or pair a Bluetooth one: arrows move,
   Enter opens, Esc goes back, in mFruit OS and in its apps.
 - **One user interface** — whisplay-daemon keeps running the hardware in the

@@ -75,6 +75,20 @@ def _wifi_setup_key(value):
     raise Invalid("expected 6-32 letters and digits")
 
 
+def _hotspot_name(value):
+    if value == "" or (isinstance(value, str) and value.isprintable() and value.strip() == value
+                       and 1 <= len(value.encode("utf-8")) <= 32):
+        return value
+    raise Invalid("expected a Wi-Fi name of 1-32 bytes")
+
+
+def _hotspot_password(value):
+    if value == "" or (isinstance(value, str) and value.isascii() and value.isprintable()
+                       and 8 <= len(value) <= 63):
+        return value
+    raise Invalid("expected 8-63 plain characters")
+
+
 def _app_id_or_empty(value):
     if value == "" or is_valid_app_id(value):
         return value
@@ -161,6 +175,13 @@ SCHEMA: dict[str, tuple[Any, Callable[[Any], Any]]] = {
     "wifi_setup.mode": ("screen", _choice("screen", "offline", "always")),
     "wifi_setup.key": ("", _wifi_setup_key),
     "wifi_setup.name": ("", _string(29)),
+    # Wi-Fi setup from a hotspot (system/hotspot.py): "offline" also opens
+    # its screen by itself after a while without a network; its Wi-Fi name
+    # ("" = mFruit-XXXX from the chip's address) and WPA2 password (made on
+    # first use).
+    "hotspot.mode": ("offline", _choice("screen", "offline")),
+    "hotspot.name": ("", _hotspot_name),
+    "hotspot.password": ("", _hotspot_password),
 }
 
 # screen_bright: while the app keeps running in the background, mFruit OS holds

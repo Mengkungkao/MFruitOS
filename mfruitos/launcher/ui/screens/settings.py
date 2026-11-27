@@ -9,6 +9,8 @@ from mfruitos import OS_NAME, __version__
 from mfruitos.launcher.ui.components import Item, back_item
 from mfruitos.launcher.ui.screens.battery import BatteryScreen, status_label
 from mfruitos.launcher.ui.screens.bluetooth import BluetoothScreen
+from mfruitos.launcher.ui.screens.hotspot import HotspotScreen
+from mfruitos.launcher.ui.screens.hotspot import subtitle as hotspot_subtitle
 from mfruitos.launcher.ui.screens.phone_setup import STATUS_TEXT, PhoneSetupScreen
 from mfruitos.launcher.ui.screens.apps import ApplicationsScreen
 from mfruitos.launcher.ui.screens.base import ListScreen
@@ -82,7 +84,8 @@ class SettingsScreen(ListScreen):
         apps = os.registry.apps()
         rows = [
             Item("Wi-Fi", lambda: os.push(WifiScreen(os)), kind="nav", icon="wifi",
-                 subtitle=self.ssid or "Not connected", tile=(46, 140, 255)),
+                 subtitle="Hotspot on" if os.hotspot.running() else self.ssid or "Not connected",
+                 tile=(46, 140, 255)),
             Item("Bluetooth", lambda: os.push(BluetoothScreen(os)), kind="nav", icon="bluetooth",
                  subtitle=self.bluetooth, tile=(46, 140, 255)),
             Item("Display & Brightness", lambda: os.push(DisplayScreen(os)), kind="nav",
@@ -262,6 +265,17 @@ class WifiScreen(ListScreen):
         else:
             self.os.show_message("Wi-Fi", "Install Connect WiFi to choose a network.")
 
+    def open_hotspot(self) -> None:
+        """The chip leaves the network it is on while it is a hotspot: ask first."""
+        def start():
+            self.os.push(HotspotScreen(self.os))
+        if self.ssid and not self.os.hotspot.running():
+            self.os.push(confirm(self.os, "Start the hotspot?",
+                                 f"The device leaves {self.ssid} while the hotspot is on. "
+                                 "Back joins it again.", "Start", start, danger=False))
+        else:
+            start()
+
     def check_internet(self) -> None:
         from mfruitos.system.diagnostics import check_internet
         self.internet = "Checking…"
@@ -283,6 +297,8 @@ class WifiScreen(ListScreen):
             Item("IP address", kind="info", value=self.ip or "—"),
             Item("Internet", kind="info", value=self.internet),
             Item("Choose a network…", self.choose_network, kind="nav", icon="wifi"),
+            Item("Hotspot Setup", self.open_hotspot, kind="nav", icon="qr",
+                 subtitle=hotspot_subtitle(self.os)),
             Item("Phone Setup", lambda: self.os.push(PhoneSetupScreen(self.os)), kind="nav",
                  icon="bluetooth", subtitle=phone_setup_subtitle(self.os)),
             Item("Check internet", self.check_internet, icon="network"),

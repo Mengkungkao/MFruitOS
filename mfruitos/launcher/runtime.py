@@ -44,7 +44,7 @@ from mfruitos.sdk.keys import DOWN as KEY_DOWN
 from mfruitos.sdk.keys import REPEAT as KEY_REPEAT
 from mfruitos.sdk.keys import UP as KEY_UP
 from mfruitos.sdk.keys import KeyEvent, KeyReader
-from mfruitos.system import hardware, system_info, system_setup, wifi_setup
+from mfruitos.system import hardware, hotspot, system_info, system_setup, wifi_setup
 from mfruitos.system.bluetooth import Bluetooth
 from mfruitos.system.settings import GESTURE_KEYS, Settings
 from mfruitos.updater.github import GitHubClient
@@ -108,6 +108,13 @@ class Runtime(ScreenServices):
         self.wifi_setup = wifi_setup.WifiSetupService(paths, self.settings, self.loop.post,
                                                       self.loop.call_later, _LaneBluetooth(self))
         self.wifi_setup.on_change = self._on_wifi_setup_change
+        # Wi-Fi from a hotspot: the screen shows codes, a phone sets the network.
+        self.hotspot = hotspot.HotspotService(paths, self.settings, self.loop.post,
+                                              self.loop.call_later)
+        self.hotspot.on_change = self._on_hotspot_change
+        self._hotspot_open = False         # a Hotspot screen is in the stack
+        self._hotspot_dismissed = False    # left while offline: not opened again by itself
+        self._offline_since = None
         self.router = Router(on_change=self._on_route_change)
         self.hold_armed = False
         self.gestures = GestureRecognizer(self._on_gesture, self.loop.call_later,
@@ -178,6 +185,7 @@ class Runtime(ScreenServices):
         except OSError as exc:
             log.error("Key hub unavailable, apps will not get keyboard keys: %s", exc)
         self.keyboard.start()
+        self.hotspot.recover()
         self._apply_wifi_setup_mode()
         self._refresh_status()
         self._fallback_timer = self.loop.call_later(FALLBACK_AFTER_SEC, self._check_fallback)
@@ -372,12 +380,14 @@ class Runtime(ScreenServices):
         if self._booting:
             self._continue_boot()
         self._refresh_status()
+        self._hotspot_routes()
         self._render_now()
 
     def on_focus_lost(self) -> None:
         self._cancel_idle_timers()
         self.gestures.reset()
         self._keys_owned.clear()
+        self._hotspot_routes()
 
     def on_button(self, pressed: bool) -> None:
         self._on_raw_button(pressed)
@@ -393,6 +403,7 @@ class Runtime(ScreenServices):
         entry = self.registry.get(session.app_id)
         if entry is not None:
             entry.running = entry.foreground = True
+        self._hotspot_routes()       # an app owns the screen: no hotspot under it
 
     def on_session_ended(self, session) -> None:
         self.lifecycle.revoke_ticket(session.app_id)
@@ -406,6 +417,7 @@ class Runtime(ScreenServices):
             # a page uncovered by a pop does.
             self.router.top.on_show()
         self._close_app_after_session(session)
+        self._hotspot_routes()
         self.refresh_registry(query_daemon=True)
         if self.router.top is self.home_screen:
             self.home_screen.focus_key(session.app_id)
@@ -641,6 +653,7 @@ class Runtime(ScreenServices):
     def _on_route_change(self) -> None:
         self._arm_idle_timers()
         self._wifi_setup_routes()
+        self._hotspot_routes()
         self.request_render()
 
     def request_render(self) -> None:
@@ -706,6 +719,7 @@ class Runtime(ScreenServices):
         self._status_timer = self.loop.call_later(STATUS_REFRESH_SEC, self._refresh_status)
         if self.settings.get("wifi_setup.mode") == "offline":
             self._apply_wifi_setup_mode(offline=not system_info.has_default_route())
+        self._check_offline_hotspot()
         if self._output() is None or self.backlight.state == "off":
             return  # nobody is looking; skip the reads
         wifi = system_info.wifi_level()
@@ -906,6 +920,7 @@ class Runtime(ScreenServices):
         self.keyboard.stop()
         self.keyhub.stop()
         self.wifi_setup.close()
+        self.hotspot.close()
         self.bluetooth.close()
         self.tasks.stop()
         self.lifecycle.revoke_all_tickets()
@@ -1039,6 +1054,62 @@ class Runtime(ScreenServices):
                 service.unwant("offline")
         elif mode != "offline":
             service.unwant("offline")
+
+    # ===================================================== Wi-Fi from a hotspot
+    def _on_hotspot_change(self) -> None:
+        handler = getattr(self.router.top, "on_hotspot_change", None)
+        if handler is not None:
+            handler()
+        self.request_render()
+
+    def _hotspot_routes(self) -> None:
+        """The hotspot runs while its screen is in the stack, and only while
+        mFruit OS owns the screen: an app (the Wi-Fi app scanning, say) or a
+        daemon page pauses it. A screen left while offline is not opened
+        again by itself until the device has been online."""
+        from mfruitos.launcher.ui.screens.hotspot import HotspotScreen
+        service = self.hotspot
+        open_now = any(isinstance(s, HotspotScreen) for s in self.router)
+        if self._hotspot_open and not open_now and self._offline_since is not None:
+            self._hotspot_dismissed = True
+        self._hotspot_open = open_now
+        if open_now:
+            service.want("screen")
+        else:
+            service.unwant("screen")
+        if self.apps.busy or not self.focus.has_focus:
+            service.pause("app")
+        else:
+            service.resume("app")
+
+    def _check_offline_hotspot(self) -> None:
+        """With ``hotspot.mode`` "offline": no network for OFFLINE_GRACE_SEC
+        while the Home screen shows opens Hotspot Setup (status refresh)."""
+        if self.settings.get("hotspot.mode") != "offline" or self._booting:
+            self._offline_since = None
+            return
+        if system_info.has_default_route():
+            self._offline_since = None
+            self._hotspot_dismissed = False
+            return
+        now = time.monotonic()
+        if self._offline_since is None:
+            self._offline_since = now
+            return
+        if now - self._offline_since < hotspot.OFFLINE_GRACE_SEC or self._hotspot_dismissed \
+                or self._hotspot_open:
+            return
+        if not (self.focus.has_focus and self.focus.mode == HOME
+                and self.router.top is self.home_screen and not self.apps.busy):
+            return      # never over an app or a page the user is on
+        available = self.hotspot.available()
+        if available is not None and not available[0]:
+            return
+        from mfruitos.launcher.ui.screens.hotspot import HotspotScreen
+        log.info("No network for %.0f s: opening Hotspot Setup", now - self._offline_since)
+        self.backlight.wake()
+        self.push(HotspotScreen(self, auto=True))
+        self._arm_idle_timers()
 
     # ============================================================== control
     def handle_control(self, cmd: str, args: dict) -> dict:

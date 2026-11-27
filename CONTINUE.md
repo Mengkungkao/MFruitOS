@@ -6,6 +6,28 @@ History: [docs/quality/records/](docs/quality/records/README.md) (the previous
 hand-off is preserved verbatim in
 [2026-10-01-handoff.md](docs/quality/records/2026-10-01-handoff.md)).
 
+## Session 2026-11-27 — Wi-Fi setup from a hotspot with QR codes (uncommitted; the owner commits)
+
+The owner: when the device is not on Wi-Fi, it should make its own hotspot,
+show a QR code, and a phone should scan, choose and join a network from a
+local page ([ADR 0016](docs/platform/ADR/0016-hotspot-wifi-setup.md)).
+
+| # | Step | Status |
+|---|---|---|
+| H1 | `system/qr.py` (encoder from mCode, `wifi_text`), `Painter.qr`, `qr` icon | IMPLEMENTED, AUTOMATED (decoded with OpenCV, both themes, from the rendered screen) |
+| H2 | `system/hotspot.py`: nmcli layer + `HotspotService`. Steps: probe → scan → `mfruit-hotspot` AP profile → page; join a new profile per typed password, deleted on failure, saved profiles never changed; saved networks retried after 5 min without a phone; previous network asked back; leftover profile removed at start | IMPLEMENTED, AUTOMATED (`FakeNmcli` model); profile arguments checked with `nmcli --offline`; probe/parsers run read-only on the dev machine |
+| H3 | `system/portal.py`: page on the hotspot address only, port 80 → 8080, captive redirects, checks, answer flushed before the hand-over | IMPLEMENTED, AUTOMATED (real HTTP on 127.0.0.1) |
+| H4 | Screen `launcher/ui/screens/hotspot.py` (code 1 join, code 2 page, switches when a phone joins; options: Scan again, New password, Opens by itself), Settings → Wi-Fi row (asks before leaving a network), opens by itself after 120 s offline on Home (`hotspot.mode` `offline`, default), paused under apps/daemon pages, `mfruitctl hotspot`, previews 61–67 | IMPLEMENTED, AUTOMATED |
+| H5 | System setup: polkit `wifi.share.protected/open`, `dnsmasq-base`, `/etc/NetworkManager/dnsmasq-shared.d/mfruit-hotspot.conf`, launcher `CAP_NET_BIND_SERVICE` (cleared from children by `system/capabilities.py`), uninstall, offline pack, rehearsal `verify.sh` | IMPLEMENTED, AUTOMATED (installer block tests); not run as root anywhere |
+| H6 | Negative controls (9, all fail without their protection): teardown before scanning, failed profile deleted, saved profile not modified, no retry while a phone is on, previous network asked back, SSID escaping, answer before hand-over, no reopening after Back, pause under apps | DONE |
+| H7 | Boards (H1–H10 in [Validation](docs/quality/VALIDATION.md#hardware-checklist--wi-fi-from-a-hotspot)) | NOT VERIFIED: .248 and .130 unreachable (No route to host); KI-23 |
+
+Next (owner): commit and push; release when ready (bump `manifest.json` +
+`mfruitos/__init__.py` + CHANGELOG section). On a board, with the board in
+front of you (the hotspot ends SSH over Wi-Fi): update, apply the system
+setup, `python3 -m mfruitos.system.hotspot probe`, then H1–H10 with an
+iPhone and an Android phone.
+
 ## Session 2026-10-22 (night) — mDisplay in the Fruit Store (uncommitted; the owner commits)
 
 The owner built **mDisplay** (`~/mDisplay`, own repository and hand-off) and

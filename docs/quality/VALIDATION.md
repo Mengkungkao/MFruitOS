@@ -120,6 +120,28 @@ Watch `tail -f ~/.whisplay-os/logs/wifi-setup.log` and
 | W5 | Leave the screen | the tool stops; `bluetoothctl show` has Pairable as before |
 | W6 | Settings → Bluetooth while *Run it* is *Always* | the tool pauses (a keyboard can be paired) and resumes when Bluetooth settings close |
 
+## Hardware checklist — Wi-Fi from a hotspot
+
+Needs the board in front of you (its Wi-Fi goes away, and with it any SSH
+over Wi-Fi), an iPhone and an Android phone with mobile data on, and the
+system setup of this version applied
+([ADR 0016](../platform/ADR/0016-hotspot-wifi-setup.md)). Before:
+`python3 -m mfruitos.system.hotspot probe` (read-only) says *can make a
+hotspot*. Afterwards read `~/.whisplay-os/logs/launcher.log` (`Hotspot` lines).
+
+| # | Do | Expect |
+|---|---|---|
+| H1 | Settings → Wi-Fi → Hotspot Setup while on a network | *Start the hotspot?* names the network; Start → *Starting the hotspot*, then code 1 with `mFruit-XXXX` and its password within about 20 s |
+| H2 | Scan code 1 with the iPhone camera | it offers to join `mFruit-XXXX` and joins; the screen switches to code 2 within a few seconds; the sign-in sheet opens the setup page by itself |
+| H3 | Same with Android, mobile data on | *Sign in to network* appears (or code 2 opens the page) and the page loads over the hotspot, not mobile data |
+| H4 | On the page, choose the home network, type a wrong password | the page says *Joining…*; the phone drops off; within a minute the hotspot is back with *Wrong password for …* on the screen and on the page; `nmcli connection show` lists the same profiles as before |
+| H5 | Choose it again with the right password | the screen says *Connected*, the network and its address; the Wi-Fi row shows it; `nmcli connection show` has no `mfruit-hotspot` |
+| H6 | Open Hotspot Setup, then Back | the hotspot goes away and the previous network comes back within about 30 s |
+| H7 | Forget all networks except one, switch that router off, wait 2 minutes on the Home screen | Hotspot Setup opens by itself; switch the router on; after about 5 minutes without a phone the device rejoins it by itself (*Connected*) |
+| H8 | While the screen is open, open an app from Home (Home gesture first) | the hotspot stops while the app runs; Settings → Wi-Fi → Choose a network scans normally |
+| H9 | `sudo systemctl restart whisplay-os` while the hotspot runs | after the restart `mfruit-hotspot` is gone and the saved network comes back |
+| H10 | Hotspot options → New password; Scan again | code 1 changes; a phone on the hotspot rejoins after *Scan again*; the list has fresh networks |
+
 ## What a record contains
 
 Every dated record in [records/](records/README.md) states

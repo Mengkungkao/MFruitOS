@@ -33,9 +33,15 @@ def main(argv=None) -> int:
         setup_logging(None, debug=args.debug, stderr=not args.self_test)
         return run_preview(args.preview)
 
+    # First, while this is the only thread: the port-80 capability the
+    # service grants stays with the launcher, not the programs it starts.
+    from mfruitos.system.capabilities import clear_ambient
+    ambient_cleared = clear_ambient()
     paths = resolve_paths(args.home)
     paths.ensure()
     setup_logging(paths.logs_dir, debug=args.debug)
+    if not ambient_cleared:
+        log.warning("Programs started by mFruit OS inherit its capabilities")
     from mfruitos.launcher.runtime import Runtime
     runtime = Runtime(paths, package_root(), socket_path=args.socket)
 

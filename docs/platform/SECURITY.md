@@ -66,6 +66,19 @@ planned. Do not describe them as protected.
   reaches the local sshd without the key (an SSH login is still needed). It
   runs only while wanted (by default only while Settings → Wi-Fi → Phone Setup is open),
   as the user, never as root; the binary is PiSugar's, pinned by SHA-256.
+- **Wi-Fi setup from a hotspot** ([ADR 0016](ADR/0016-hotspot-wifi-setup.md)):
+  while it runs, the device is a WPA2 network whose password (10 random
+  characters) is on its screen; anyone who can see the screen can join it and
+  choose the network the device joins. The setup page listens on the
+  hotspot's address only and never shows the hotspot password; it shows the
+  names of nearby networks. A password typed on the page is passed to
+  `nmcli` on its command line, so other local users could see it in the
+  process list for a moment (as with the Wi-Fi app), and NetworkManager stores
+  it in the new profile; it is never logged. The system setup gives the
+  launcher `CAP_NET_BIND_SERVICE` (ports below 1024) for the page; the
+  launcher clears it from what its child programs inherit. The DNS rule makes
+  every name resolve to the device on any NetworkManager shared connection
+  while one runs.
 - **Power control is open to the user's processes:** any app running as the
   user can ask the power service (or `sudo -n systemctl poweroff`) to shut the
   device down, change power settings, or set PiSugar-protocol tap hooks, which

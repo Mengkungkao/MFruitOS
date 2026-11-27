@@ -92,6 +92,39 @@ def _sample_wifi_setup():
                            on_change=noop)
 
 
+class _SampleHotspot:
+    """The hotspot service's shape, with sample values: previews never touch
+    NetworkManager (they are also an update's self-test on the device)."""
+
+    def __init__(self, state="ready", **values):
+        from mfruitos.system.hotspot import Network
+        self.state, self.detail = state, values.get("detail", "Waiting for a phone")
+        self.ssid, self.url, self.password = "mFruit-1A2B", "http://10.42.0.1/", "k7m2xq9p2x"
+        self.networks = [Network("Home Wi-Fi", 82, "WPA2", True), Network("Cafe", 40, "")]
+        self.error = values.get("error", "")
+        self.joining, self.connected_to, self.connected_ip = "Home Wi-Fi", "Home Wi-Fi", "192.168.1.20"
+        self.stations, self.page_seen = values.get("stations", 0), False
+        self.wanted, self.paused = set(), set()
+        self.on_change = lambda: None
+
+    def credentials(self):
+        return "mFruit-1A2B", "k7m2xq9p2x"
+
+    def available(self):
+        return (True, "")
+
+    def running(self):
+        return self.state not in ("off", "unavailable", "connected", "failed")
+
+    def want(self, *_args):
+        return None
+
+    unwant = pause = resume = retry = rescan = close = recover = want
+
+    def renew_password(self):
+        return "k7m2xq9p2x"
+
+
 def run_preview(outdir: str | None) -> int:
     from mfruitos.launcher.runtime import Runtime
     from mfruitos.launcher.ui.screens import (apps, bluetooth, diagnostics, dialogs, fallback, settings,
@@ -126,6 +159,7 @@ def run_preview(outdir: str | None) -> int:
         # previews must not need them, nor start processes.
         rt.power = _sample_power()
         rt.wifi_setup = _sample_wifi_setup()
+        rt.hotspot = _SampleHotspot("off", detail="")
         live = [{"app_id": a, "display_name": n, "icon": i, "priority": p, "running": r}
                 for a, n, i, p, r in SAMPLE_DAEMON_APPS]
         live += [{"app_id": "weather", "display_name": "Weather"},
@@ -285,6 +319,22 @@ def run_preview(outdir: str | None) -> int:
         shot("59-power-menu", battery.PowerMenuScreen(rt))
         from mfruitos.launcher.ui.screens import phone_setup
         shot("60-phone-setup", phone_setup.PhoneSetupScreen(rt))
+        from mfruitos.launcher.ui.screens import hotspot as hotspot_screen
+        rt.hotspot = _SampleHotspot()
+        shot("61-hotspot-join", hotspot_screen.HotspotScreen(rt))
+        rt.hotspot = _SampleHotspot(stations=1)
+        shot("62-hotspot-page", hotspot_screen.HotspotScreen(rt))
+        rt.hotspot = _SampleHotspot(error="Wrong password for Home Wi-Fi")
+        shot("63-hotspot-wrong-password", hotspot_screen.HotspotScreen(rt))
+        rt.hotspot = _SampleHotspot("connecting", detail="Joining Home Wi-Fi")
+        shot("64-hotspot-joining", hotspot_screen.HotspotScreen(rt))
+        rt.hotspot = _SampleHotspot("connected", detail="Connected to Home Wi-Fi")
+        shot("65-hotspot-connected", hotspot_screen.HotspotScreen(rt))
+        rt.hotspot = _SampleHotspot()
+        shot("66-hotspot-options", hotspot_screen.HotspotOptionsScreen(rt))
+        rt.hotspot = _SampleHotspot("off", detail="")
+        page = settings.WifiScreen(rt)
+        shot("67-wifi-settings", page)
 
         if outdir:
             os.makedirs(outdir, exist_ok=True)

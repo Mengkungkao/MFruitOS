@@ -26,7 +26,7 @@ ARCHIVE=0
 # sound card installer (install_build_deps) may ask apt for on this board.
 pack_packages() {
   local platform="$1" kernel="$2" entry
-  echo python3-pil python3-venv network-manager
+  echo python3-pil python3-venv network-manager dnsmasq-base
   for entry in "${REQUIRED[@]}" "${OPTIONAL[@]}"; do echo "${entry##*:}"; done
   case "$platform" in
     raspberry_pi) echo raspberrypi-kernel-headers "linux-headers-$kernel" device-tree-compiler alsa-utils libasound2-plugins sox ;;

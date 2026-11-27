@@ -444,7 +444,8 @@ say "System setup ($SERVICE, permissions, power management)"
 put_link "$OS_HOME/bin/mfruitctl" /usr/local/bin/mfruitctl
 
 # The launcher is a system service without an interactive polkit session.
-# Permit only NetworkManager Wi-Fi actions for this installation's user.
+# Permit only NetworkManager Wi-Fi actions for this installation's user
+# (wifi.share.*: the Wi-Fi setup hotspot, docs/platform/ADR/0016-hotspot-wifi-setup.md).
 if ! command -v nmcli >/dev/null; then
   if [ "$MODE" = check ]; then
     drift "NetworkManager is not installed (Settings > Wi-Fi needs it)"
@@ -461,7 +462,8 @@ import json, sys
 user = json.dumps(sys.argv[1])
 print('polkit.addRule(function(action, subject) {')
 print('  if (subject.user === ' + user + ' && [')
-for action in ['wifi.scan', 'network-control', 'settings.modify.system', 'enable-disable-wifi']:
+for action in ['wifi.scan', 'network-control', 'settings.modify.system', 'enable-disable-wifi',
+               'wifi.share.protected', 'wifi.share.open']:
     print('    "org.freedesktop.NetworkManager.' + action + '",')
 print('  ].indexOf(action.id) !== -1) return polkit.Result.YES;')
 print('});')
@@ -482,7 +484,8 @@ if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*[$]?", user):
 print("[mFruit OS: Wi-Fi settings for " + user + "]")
 print("Identity=unix-user:" + user)
 print("Action=" + ";".join("org.freedesktop.NetworkManager." + action for action in
-      ["wifi.scan", "network-control", "settings.modify.system", "enable-disable-wifi"]))
+      ["wifi.scan", "network-control", "settings.modify.system", "enable-disable-wifi",
+       "wifi.share.protected", "wifi.share.open"]))
 print("ResultAny=yes")
 print("ResultInactive=yes")
 print("ResultActive=yes")
@@ -496,6 +499,24 @@ PYPKLA
 fi
 rm -f "$POLKIT_TMP"
 # <<< wifi permission
+
+# >>> hotspot dns
+# Wi-Fi setup from a hotspot (docs/platform/ADR/0016-hotspot-wifi-setup.md).
+# NetworkManager's shared mode hands out addresses and answers DNS with
+# dnsmasq. While the hotspot runs, every name a phone looks up points at the
+# device, so the phone's connectivity check finds the setup page (a captive
+# portal) and opens it by itself. NetworkManager reads this folder only for
+# shared connections; on this device that is the hotspot.
+if ! command -v dnsmasq >/dev/null; then
+  need_package dnsmasq-base "dnsmasq (the Wi-Fi setup hotspot)" \
+    || warn "dnsmasq-base is not installed: Settings > Wi-Fi > Hotspot Setup cannot start"
+fi
+put_file 644 /etc/NetworkManager/dnsmasq-shared.d/mfruit-hotspot.conf <<'CONF'
+# Installed by mFruit OS (scripts/install.sh). While the Wi-Fi setup hotspot
+# runs, every name resolves to the device: phones then open its setup page.
+address=/#/10.42.0.1
+CONF
+# <<< hotspot dns
 
 # >>> wifi checks
 # Whether NetworkManager now lets this user scan and join from outside a login
@@ -583,6 +604,9 @@ Environment=XDG_RUNTIME_DIR=/run/user/$TARGET_UID
 WorkingDirectory=$OS_HOME/system/current
 ExecStartPre=/bin/sh $OS_HOME/bin/boot-guard.sh
 ExecStart=$PYTHON -m mfruitos
+# Port 80 for the Wi-Fi setup hotspot's page (phones look for a captive portal
+# there); the launcher clears it from what the programs it starts inherit.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 # If the launcher dies while it owns the screen, ask the daemon to take it back.
 ExecStopPost=/bin/sh $OS_HOME/bin/mfruitctl release
 Restart=always

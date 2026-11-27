@@ -97,6 +97,18 @@ time) and commands (restart mFruit OS, reboot, shut down). A valid
 commands run as the mFruit user. The tool's log, with everything a phone
 typed removed, is `logs/wifi-setup.log`.
 
+### Wi-Fi setup from a hotspot
+
+| Key | Default | Meaning |
+|---|---|---|
+| `hotspot.mode` | `offline` | `offline`: Settings → Wi-Fi → Hotspot Setup also opens by itself after 2 minutes without a network while the Home screen shows; `screen`: only when opened ([ADR 0016](ADR/0016-hotspot-wifi-setup.md)) |
+| `hotspot.name` | `""` | the hotspot's Wi-Fi name (1–32 bytes); empty uses `mFruit-XXXX` from the end of the Wi-Fi chip's address |
+| `hotspot.password` | `""` | its WPA2 password (8–63 plain characters); made on first use (10 characters), shown on the screen and in its QR code, renewable from the screen's options — a secret |
+
+The hotspot's NetworkManager profile is `mfruit-hotspot`; it exists only
+while the hotspot runs and is removed at the next launcher start if the
+launcher stopped while it ran.
+
 ### Removed keys
 
 Keys from older versions are ignored when loaded (no error) and dropped on the
@@ -122,7 +134,7 @@ its default and stays distinguishable from an explicit choice.
 
 ### Secrets
 
-`updater.github_token` and `wifi_setup.key` are stored in plain text in
+`updater.github_token`, `wifi_setup.key` and `hotspot.password` are stored in plain text in
 `settings.json` (mode set by the user's umask). Never commit a settings file, paste a token into a test,
 example or log, or include it in a validation record.
 

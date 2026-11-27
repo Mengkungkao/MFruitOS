@@ -37,7 +37,8 @@ class WifiPolicyTests(unittest.TestCase):
         policy = self.policy("fixture")
         self.assertIn('subject.user === "fixture" && [', policy)
         self.assertEqual(re.findall(r'"org.freedesktop.NetworkManager.([^"]+)"', policy),
-                         ["wifi.scan", "network-control", "settings.modify.system", "enable-disable-wifi"])
+                         ["wifi.scan", "network-control", "settings.modify.system", "enable-disable-wifi",
+                          "wifi.share.protected", "wifi.share.open"])
         self.assertIn("].indexOf(action.id) !== -1) return polkit.Result.YES;", policy)
         self.assertEqual(policy.count("polkit.Result.YES"), 1)
 
@@ -94,7 +95,8 @@ class InstallerBlockTests(unittest.TestCase):
         target.chmod(0o755)
 
     def run_block(self, name, prelude="", **env):
-        block = installer_block(name).replace("/etc/polkit-1", (self.tmp / "polkit-1").as_posix())
+        block = installer_block(name).replace("/etc/polkit-1", (self.tmp / "polkit-1").as_posix()) \
+            .replace("/etc/NetworkManager", (self.tmp / "NetworkManager").as_posix())
         script = (HELPERS_PRELUDE + prelude + "\n" + block +
                   '\necho "GROUPS_LIST=${GROUPS_LIST-}"; echo "POWER_GROUPS=${POWER_GROUPS-}"\n')
         full = dict(os.environ, PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
@@ -117,7 +119,8 @@ class InstallerBlockTests(unittest.TestCase):
         actions = next(l for l in pkla if l.startswith("Action=")).split("=", 1)[1].split(";")
         self.assertEqual(actions, ["org.freedesktop.NetworkManager." + a for a in
                                    ("wifi.scan", "network-control", "settings.modify.system",
-                                    "enable-disable-wifi")])
+                                    "enable-disable-wifi", "wifi.share.protected",
+                                    "wifi.share.open")])
         self.assertIn("ResultAny=yes", pkla)
 
     def test_new_polkit_reads_only_the_rule(self):
@@ -140,6 +143,27 @@ class InstallerBlockTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(self.pkla().exists())
         self.assertIn("cannot be written to a polkit .pkla file", result.stdout)
+
+    # ------------------------------------------------------- hotspot DNS
+    HOTSPOT_PRELUDE = ('need_package() { echo "need $1"; [ -z "${NEED_FAILS:-}" ]; }\n'
+                       'command() { if [ "$1 $2" = "-v dnsmasq" ] && [ -n "${NO_DNSMASQ:-}" ]; '
+                       'then return 1; fi; builtin command "$@"; }\n')
+
+    def test_hotspot_dns_rule_and_dnsmasq(self):
+        conf = self.tmp / "NetworkManager" / "dnsmasq-shared.d" / "mfruit-hotspot.conf"
+        result = self.run_block("hotspot dns", self.HOTSPOT_PRELUDE, NO_DNSMASQ="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("need dnsmasq-base", result.stdout)
+        self.assertIn("address=/#/10.42.0.1", conf.read_text().splitlines())
+        self.assertEqual(oct(conf.stat().st_mode & 0o777), "0o644")
+        conf.unlink()
+        # Already there: nothing to install. Not installable: a warning, the install goes on.
+        result = self.run_block("hotspot dns", self.HOTSPOT_PRELUDE + "dnsmasq() { :; }\n")
+        self.assertNotIn("need dnsmasq-base", result.stdout)
+        result = self.run_block("hotspot dns", self.HOTSPOT_PRELUDE, NO_DNSMASQ="1", NEED_FAILS="1")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Hotspot Setup cannot start", result.stdout)
+        self.assertTrue(conf.is_file())
 
     # ------------------------------------------------------- service groups
     def groups(self, existing):
@@ -460,6 +484,28 @@ class PowerServiceInstallTests(unittest.TestCase):
         problems = [l for l in (result.stdout + result.stderr).splitlines()
                     if "mfruit-power.service" in l and "Unknown" in l]
         self.assertEqual(problems, [], result.stdout + result.stderr)
+
+
+class HotspotInstallTests(unittest.TestCase):
+    """What the Wi-Fi setup hotspot needs from the system setup (ADR 0016)."""
+
+    def setUp(self):
+        self.source = (SCRIPTS / "install.sh").read_text(encoding="utf-8")
+
+    def test_the_launcher_may_open_port_80_and_nothing_more(self):
+        unit = self.source.split('put_file 644 "/etc/systemd/system/$SERVICE" <<EOF\n',
+                                 1)[1].split("\nEOF\n", 1)[0]
+        caps = [l for l in unit.splitlines() if "Capabilit" in l and not l.startswith("#")]
+        self.assertEqual(caps, ["AmbientCapabilities=CAP_NET_BIND_SERVICE"])
+        main = (Path(ROOT) / "mfruitos" / "launcher" / "main.py").read_text(encoding="utf-8")
+        # The launcher keeps it to itself, before any other thread exists.
+        self.assertLess(main.index("clear_ambient()"), main.index("Runtime(paths"))
+
+    def test_uninstall_and_offline_packs(self):
+        uninstall = (SCRIPTS / "uninstall.sh").read_text(encoding="utf-8")
+        self.assertIn("/etc/NetworkManager/dnsmasq-shared.d/mfruit-hotspot.conf", uninstall)
+        pack = (SCRIPTS / "make-offline-pack.sh").read_text(encoding="utf-8")
+        self.assertIn("network-manager dnsmasq-base", pack)
 
 
 class WifiSetupInstallTests(unittest.TestCase):

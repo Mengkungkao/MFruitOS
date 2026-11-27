@@ -36,6 +36,11 @@
     "screen_timeout_sec": 120,
     "theme": "dark"
   },
+  "hotspot": {
+    "mode": "offline",
+    "name": "",
+    "password": ""
+  },
   "led": {
     "brightness": 30,
     "enabled": true,

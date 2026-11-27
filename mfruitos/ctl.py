@@ -25,6 +25,9 @@
     mfruitctl release                 hand the screen back to the daemon (systemd ExecStopPost)
     mfruitctl wifi-setup [start|stop] Wi-Fi from a phone (PiSugar app over Bluetooth): run it
                                       without the screen, or show its state and key
+    mfruitctl hotspot [start|stop]    Wi-Fi setup from a hotspot (scan the code on the screen):
+                                      run it without the screen, or show its state, name and
+                                      password. Over Wi-Fi, start ends this SSH session
     mfruitctl power                   battery state and power settings (mfruit-power.service)
     mfruitctl power set KEY VALUE     change a power setting, e.g. safe_shutdown_level 10
     mfruitctl power shutdown|reboot   power off or restart safely
@@ -123,6 +126,8 @@ def main(argv=None) -> int:
         cmd, args = command, {"app_id": rest[0]}
     elif command == "wifi-setup":
         cmd, args = "wifi-setup", {"action": rest[0] if rest else "status"}
+    elif command == "hotspot":
+        cmd, args = "hotspot", {"action": rest[0] if rest else "status"}
     elif command == "system-setup" and rest[0] == "apply":
         cmd, args = "system-setup", {}
     elif command == "catalog":

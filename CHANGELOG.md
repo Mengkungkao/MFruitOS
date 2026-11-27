@@ -7,6 +7,29 @@ the OS version.
 ## Unreleased
 
 ### Added
+- **Wi-Fi setup from a hotspot, with QR codes on the screen** (Settings →
+  Wi-Fi → Hotspot Setup). When the device has been without a network for
+  two minutes on the Home screen, it opens this by itself. The device
+  becomes the Wi-Fi network `mFruit-XXXX` with its own random password.
+  Code 1 joins it from a phone's camera. Code 2 opens the setup page, and
+  phones usually open it by themselves as a sign-in page. The page lists the
+  networks around. Pick one and type its password:
+  - The device joins the network, and the screen says *Connected* with its
+    address.
+  - A wrong password brings the hotspot back with the reason, and nothing
+    already saved on the device is changed.
+  - With no phone around, the saved networks are tried every five minutes,
+    so a router that was off does not leave the device stuck as a hotspot.
+  - Back brings the previous network back.
+  - It pauses while an app is open.
+  - *Opens by itself* (When offline / Never), a new password and *Scan
+    again* are in its options.
+  - `mfruitctl hotspot [start|stop]` runs it over SSH.
+
+  The system setup now also grants NetworkManager's hotspot permissions,
+  installs `dnsmasq-base`, adds a DNS rule so phones find the page, and lets
+  the launcher (only the launcher) answer on port 80. Not yet tried on a
+  board (KI-23).
 - **mCode Studio in the Fruit Store** (0.1.1, `Mengkungkao/mCode`): AI
   embedded development on the device: Claude Code writes firmware, mCode
   builds and flashes ESP32 and Arduino boards over USB, with a desktop IDE in

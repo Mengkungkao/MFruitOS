@@ -271,6 +271,18 @@ boot). Not known: whether reseating it, another PiSugar 3 or USB power
 straight to the board changes that. Diagnose with `dmesg | grep "Ctlr Error"`
 (readable without root on these boards).
 
+### KI-23 Wi-Fi setup from a hotspot not tried on a board
+
+IMPLEMENTED and AUTOMATED 2026-11-27
+([ADR 0016](../platform/ADR/0016-hotspot-wifi-setup.md)); the boards were
+unreachable, so nothing was run on one. Unknown until checked (H1–H10 in
+[Validation](VALIDATION.md#hardware-checklist--wi-fi-from-a-hotspot)):
+whether the Orange Pi Zero 2W's Wi-Fi chip (UWE5622) offers access point
+mode through NetworkManager, whether WPA2 with `pmf disable` comes up on the
+Pi Zero 2 W's brcmfmac, how long the switch back to the home network takes,
+and how iOS and Android behave with the DNS rule and port 80. If a chip has
+no access point mode the screen says so and nothing is changed.
+
 ## Physical checks outstanding
 
 Button feel and gestures, physical USB/Bluetooth key routing and hotplug,
