@@ -72,11 +72,11 @@
     "name": "mCode Studio",
     "description": "AI embedded development: Claude writes firmware; build and flash ESP32 and Arduino boards",
     "repository": "https://github.com/Mengkungkao/mCode",
-    "ref": "3d6d52cf47f2cba8c9202d4e463e0411ac8de9e8",
-    "url": "https://github.com/Mengkungkao/mCode/releases/download/v0.1.1/mcode-0.1.1.tar.gz",
-    "sha256": "d218a84017d5299ae3c2f1572d6ececa6b90dfdc4cd2b09514de57cea61d1a75",
+    "ref": "0e89157a28e12687370e6e98cc21259fd1a51847",
+    "url": "https://github.com/Mengkungkao/mCode/releases/download/v0.1.4/mcode-0.1.4.tar.gz",
+    "sha256": "6e8b5a2c143eed80d12745af819f954ae3cb8a254a3985372b8e0d29619520d2",
     "native": true,
-    "version": "0.1.1",
+    "version": "0.1.4",
     "system_packages": [
       "python3-pil"
     ]
