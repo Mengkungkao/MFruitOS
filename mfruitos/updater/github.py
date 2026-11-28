@@ -7,6 +7,10 @@
   repeat a lookup pass ``max_age`` to reuse a fresh cache without a request.
 * Every failure maps to a typed error so the UI can say *why* (offline,
   rate-limited, not found) instead of showing a traceback.
+* ``latest_release_tag`` reads where ``github.com/<owner>/<repo>/releases/latest``
+  redirects to. That is the web site, not the API, so it costs none of the
+  hourly API calls; the Fruit Store's quick check uses it to see whether a
+  repository's newest release changed (ADR 0017).
 """
 
 from __future__ import annotations
@@ -96,12 +100,23 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Report a redirect instead of following it: the caller reads Location."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
 class GitHubClient:
     def __init__(self, cache_dir: str, token: str = "", timeout: float = 12.0):
         self.cache_dir = os.path.join(cache_dir, "github")
         self.token = token
         self.timeout = timeout
         self._opener = urllib.request.build_opener(_SafeRedirect())
+        self._head_opener = urllib.request.build_opener(_NoRedirect())
         self.rate_remaining: int | None = None
         self.rate_reset: float = 0.0
 
@@ -116,6 +131,20 @@ class GitHubClient:
         """Open ``url``; returns a response object. Overridden in tests."""
         request = urllib.request.Request(check_url(url), headers=headers)
         return self._opener.open(request, timeout=self.timeout)
+
+    def _head(self, url: str, headers: dict) -> tuple[int, str]:
+        """HEAD ``url`` without following a redirect; returns (status, Location).
+        Network failures raise as urllib does. Overridden in tests."""
+        request = urllib.request.Request(check_url(url), headers=headers, method="HEAD")
+        try:
+            response = self._head_opener.open(request, timeout=self.timeout)
+        except urllib.error.HTTPError as exc:      # a redirect arrives here too
+            location = (exc.headers or {}).get("Location", "")
+            _close(exc)
+            return exc.code, location
+        status = getattr(response, "status", 200)
+        _close(response)
+        return status, ""
 
     def _open(self, url: str, headers: dict):
         if self.rate_remaining == 0 and time.time() < self.rate_reset:
@@ -242,6 +271,34 @@ class GitHubClient:
             result = self.tags(owner, repo, include_prereleases, max_age)
         result.sort(key=lambda r: parse_version(r.version), reverse=True)
         return result
+
+    def latest_release_tag(self, owner: str, repo: str) -> str | None:
+        """The tag of the release GitHub calls *latest* (no drafts or
+        pre-releases), or None when the repository has no release. Reads the
+        web page's redirect, not the API: no API calls are spent, and the
+        API's rate limit does not stop it. Raises OfflineError, NotFoundError
+        or GitHubError (anything else, e.g. a renamed repository)."""
+        url = f"https://github.com/{owner}/{repo}/releases/latest"
+        try:
+            status, location = self._head(url, self._headers(url, accept="text/html"))
+        except urllib.error.URLError as exc:
+            raise OfflineError(f"cannot reach GitHub ({getattr(exc, 'reason', exc)})") from exc
+        except (socket.timeout, TimeoutError) as exc:
+            raise OfflineError("GitHub request timed out") from exc
+        except OSError as exc:
+            raise OfflineError(f"network error: {exc}") from exc
+        if status == 404:
+            raise NotFoundError(f"not found: {_short(url)}")
+        if status not in REDIRECT_CODES or not location:
+            raise GitHubError(f"GitHub returned HTTP {status} for {_short(url)}")
+        path = urllib.parse.urlsplit(urllib.parse.urljoin(url, location)).path
+        base = f"/{owner}/{repo}/releases".lower()
+        if path.rstrip("/").lower() == base:
+            return None                          # the repository has no release
+        prefix = base + "/tag/"
+        if not path.lower().startswith(prefix) or len(path) == len(prefix):
+            raise GitHubError(f"unexpected redirect to {path[:80]}")
+        return urllib.parse.unquote(path[len(prefix):])
 
     def tags(self, owner: str, repo: str, include_prereleases: bool = False,
              max_age: float = 0.0) -> list[Release]:

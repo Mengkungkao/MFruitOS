@@ -41,7 +41,9 @@ class HomeScreen(Screen):
             for page in self.os.registry.system_pages():
                 label, icon, _ = SYSTEM_PAGES[page.id]
                 entries.append(HomeEntry(page.id, label, "system", icon=icon, app=page))
-        entries.append(HomeEntry("os.installer", "Fruit Store", "builtin", icon="package"))
+        # The badge counts what the Store's Updates list shows (mFruit OS included).
+        entries.append(HomeEntry("os.installer", "Fruit Store", "builtin", icon="package",
+                                 badge=self.os.updates_available_count()))
         entries.append(HomeEntry("os.settings", "Settings", "builtin", icon="settings"))
         return entries
 
@@ -136,10 +138,12 @@ class HomeScreen(Screen):
 
     def _subtitle(self, entry: HomeEntry) -> tuple[str, str]:
         if entry.kind == "builtin":
-            if entry.key == "os.updater":
+            if entry.key in ("os.updater", "os.installer"):
                 count = entry.badge
                 if count:
                     return (f"{count} update{'s' if count != 1 else ''} available", "accent")
+                if entry.key == "os.installer":
+                    return ("Get apps and updates", "muted")
                 return (self.os.updater_summary(), "muted")
             return ("Apps, display, button, LED…", "muted")
         if entry.kind == "system":

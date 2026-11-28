@@ -50,7 +50,10 @@ class ListScreen(Screen):
         return []
 
     def current_items(self) -> list[Item]:
-        items = self.items()
+        return self._settle(self.items())
+
+    def _settle(self, items: list[Item]) -> list[Item]:
+        """Keep the selection inside ``items`` and on a selectable row."""
         if items:
             self.selected = max(0, min(self.selected, len(items) - 1))
             if not selectable(items[self.selected]):

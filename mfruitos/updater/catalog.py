@@ -210,6 +210,36 @@ def refresh(home: str, fetch, max_age: float = ONLINE_MAX_AGE) -> bool:
     return changed
 
 
+SEEN_LIMIT = 500
+
+
+def seen_file(home: str) -> str:
+    return os.path.join(home, "state", "store-seen.json")
+
+
+def note_seen(home: str, ids) -> list:
+    """Record that the Fruit Store listed ``ids``; returns those it had never
+    listed on this device before (shown as *New*). The first visit, or an
+    unreadable record, shows nothing as new. Disk: call it off the UI thread."""
+    path = seen_file(home)
+    try:
+        with open(path, encoding="utf-8") as fp:
+            known = json.load(fp).get("ids")
+        if not isinstance(known, list):
+            raise ValueError("ids is not a list")
+    except FileNotFoundError:
+        known = None
+    except (OSError, ValueError, AttributeError) as exc:
+        log.info("Starting a new Fruit Store seen list: %s", exc)
+        known = None
+    ids = [i for i in ids if isinstance(i, str)]
+    new = [] if known is None else [i for i in ids if i not in known]
+    merged = list(dict.fromkeys(list(known or []) + ids))[-SEEN_LIMIT:]
+    if known is None or new:
+        atomic_write_json(path, {"ids": merged})
+    return new
+
+
 def forget(home: str) -> bool:
     """Drop the downloaded list (online catalogue turned off). True when one existed."""
     try:

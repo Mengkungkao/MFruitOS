@@ -4,6 +4,14 @@ Everything here blocks (network, disk, subprocesses) and must run on a
 worker thread. Results are cached in ``cache/updates.json`` so the Updater
 screen and Home badges work offline and after a reboot.
 
+Two kinds of check:
+  full   every repository's release list from the API (the 12-hour check,
+         *Check now*, ``mfruitctl check``)
+  quick  every time the Fruit Store opens: GitHub's release page says which
+         release is newest; the API is asked only for a repository whose
+         newest release is not one the last lookup saw, or whose last lookup
+         is older than the check interval (ADR 0017)
+
 Update channels:
   ``system``   mFruit OS itself (GitHub releases of ``system.repository``)
   ``release``  OS-managed apps (GitHub releases/tags, semantic versions)
@@ -38,6 +46,8 @@ log = logging.getLogger("mfruitos.updater")
 MAX_COMPAT_PROBES = 5
 OFFLINE_RETRY_SEC = 600
 RELEASES_MAX_AGE_SEC = 300
+NO_RELEASES = "No releases or version tags"
+NOT_FOUND = "Repository not found"
 # After a check cut short by GitHub's hourly limit (shared by every device and
 # computer behind the same internet address), the next check runs this long
 # after the limit resets, not a whole check interval later.
@@ -75,6 +85,7 @@ class UpdateService:
         self.online: bool | None = None
         self.retry_at = 0.0           # when a rate-limited check is due again
         self._limited_until = 0.0
+        self._api_lookups = 0          # release lists asked from the API by the last check
         self.busy = False
         self.load_cache()
 
@@ -153,20 +164,24 @@ class UpdateService:
         return time.time() - self.last_check >= interval
 
     # ================================================================ check
-    def check(self, entries: list[AppEntry]) -> dict[str, UpdateInfo]:
-        """Check the OS and every manageable app. Blocking."""
+    def check(self, entries: list[AppEntry], quick: bool = False) -> dict[str, UpdateInfo]:
+        """Check the OS and every manageable app. Blocking. ``quick``: reuse
+        the last lookup of a repository whose newest release has not changed
+        (see the module docstring)."""
         self.busy = True
         try:
-            return self._check(entries)
+            return self._check(entries, quick)
         finally:
             self.busy = False
 
-    def _check(self, entries: list[AppEntry]) -> dict[str, UpdateInfo]:
-        log.info("Checking for updates (%d apps)", len(entries))
+    def _check(self, entries: list[AppEntry], quick: bool = False) -> dict[str, UpdateInfo]:
+        log.info("Checking for updates (%d apps%s)", len(entries), ", quick" if quick else "")
         self._limited_until = 0.0
+        self._api_lookups = 0
+        previous = self.infos() if quick else {}
         results: dict[str, UpdateInfo] = {}
         offline_error = ""
-        system = self._check_system()
+        system = self._check_system(previous.get(OS_APP_ID))
         results[OS_APP_ID] = system
         if system.error and system.error.startswith("offline:"):
             offline_error = system.error[8:]
@@ -179,12 +194,13 @@ class UpdateService:
                 elif offline_error:
                     info.error = "offline"
                 else:
-                    self._check_release(info, entry.id)
+                    self._check_release(info, entry.id, previous.get(entry.id))
             elif entry.kind == "daemon":
                 info = self._check_git(entry, offline_error)
             else:
                 continue
-            info.checked_at = time.time()
+            # A result reused by a quick check keeps the time of its lookup.
+            info.checked_at = info.checked_at or time.time()
             results[entry.id] = info
         with self._lock:
             self._infos = results
@@ -197,23 +213,27 @@ class UpdateService:
             log.warning("Update check cut short by GitHub's rate limit; checking again at %s",
                         time.strftime("%H:%M", time.localtime(self.retry_at)))
         self._save_cache()
-        log.info("Update check done: %d update(s)%s", self.update_count(),
-                 f", offline ({offline_error})" if offline_error else "")
+        log.info("Update check done: %d update(s), %d API lookup(s)%s", self.update_count(),
+                 self._api_lookups, f", offline ({offline_error})" if offline_error else "")
         return results
 
-    def _check_system(self) -> UpdateInfo:
+    def _check_system(self, previous: UpdateInfo | None = None) -> UpdateInfo:
         repo = self.settings.get("system.repository")
-        info = UpdateInfo(OS_APP_ID, OS_NAME, "system", installed=self.os_version, repository=repo,
-                          checked_at=time.time())
+        info = UpdateInfo(OS_APP_ID, OS_NAME, "system", installed=self.os_version, repository=repo)
         if not repo:
             info.error = "No system repository configured"
             return info
-        self._check_release(info, OS_APP_ID)
+        self._check_release(info, OS_APP_ID, previous)
+        info.checked_at = info.checked_at or time.time()
         return info
 
-    def _check_release(self, info: UpdateInfo, app_id: str) -> None:
+    def _check_release(self, info: UpdateInfo, app_id: str,
+                       previous: UpdateInfo | None = None) -> None:
         try:
             owner, repo = repository_parts(info.repository)
+            if previous is not None and self._reuse(info, previous, owner, repo):
+                return
+            self._api_lookups += 1
             releases = self.github.releases(owner, repo, self.settings.get("updater.include_prereleases"))
         except OfflineError as exc:
             info.error = f"offline:{exc}"
@@ -224,19 +244,55 @@ class UpdateService:
                                       exc.reset_at or time.time() + OFFLINE_RETRY_SEC)
             return
         except NotFoundError:
-            info.error = "Repository not found"
+            info.error = NOT_FOUND
             return
         except (GitHubError, ManifestError) as exc:
             info.error = str(exc)[:100]
             return
         info.versions = [r.version for r in releases]
         if not releases:
-            info.error = "No releases or version tags"
+            info.error = NO_RELEASES
             return
         newest = releases[0]
         info.latest = newest.version
         info.notes = newest.body[:600]
         info.update_available = is_newer(newest.version, info.installed)
+
+    def _reuse(self, info: UpdateInfo, previous: UpdateInfo, owner: str, repo: str) -> bool:
+        """Quick check: copy ``previous`` into ``info`` and return True when
+        GitHub's release page shows nothing that lookup did not already see.
+        The page cannot show pre-releases or tags, so a lookup older than the
+        check interval, or one with pre-releases on, is made again through
+        the API. Raises OfflineError (the caller reports it)."""
+        interval = self.settings.get("updater.check_interval_hours") * 3600
+        if (self.settings.get("updater.include_prereleases")
+                or previous.repository != info.repository
+                or previous.error not in ("", NO_RELEASES, NOT_FOUND)
+                or not 0 <= time.time() - previous.checked_at < interval):
+            return False
+        try:
+            tag = self.github.latest_release_tag(owner, repo)
+        except NotFoundError:
+            known = previous.error == NOT_FOUND
+        except OfflineError:
+            raise
+        except GitHubError as exc:
+            log.info("Release page of %s/%s unclear (%s); asking the API", owner, repo, exc)
+            return False
+        else:
+            if tag is None:
+                known = previous.error in ("", NO_RELEASES)
+            else:
+                version = parse_version(tag)
+                known = (not previous.error and version is not None
+                         and str(version) in previous.versions)
+        if not known:
+            return False
+        info.latest, info.versions, info.notes = previous.latest, list(previous.versions), \
+            previous.notes
+        info.error, info.checked_at = previous.error, previous.checked_at
+        info.update_available = bool(info.latest) and is_newer(info.latest, info.installed)
+        return True
 
     def _check_git(self, entry: AppEntry, offline_error: str) -> UpdateInfo:
         info = UpdateInfo(entry.id, entry.name, "none")

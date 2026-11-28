@@ -39,6 +39,11 @@ class TaskRunner:
     def busy(self, lane: str = "jobs") -> bool:
         return lane in self.active
 
+    def pending(self, lane: str = "jobs") -> int:
+        """Tasks submitted to ``lane`` that have not started yet."""
+        q = self._queues.get(lane)
+        return q.qsize() if q is not None else 0
+
     def submit(self, name: str, fn: Callable[[], Any], on_done: Callable[[Any], None] | None,
                on_error: Callable[[BaseException], None] | None, lane: str = "quick") -> None:
         q = self._queues.get(lane)

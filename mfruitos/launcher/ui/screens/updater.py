@@ -8,13 +8,22 @@ import time
 
 from mfruitos import OS_APP_ID, OS_NAME, __version__
 from mfruitos.apps.registry import SETTINGS_APPS
-from mfruitos.launcher.ui.components import Item, back_item
+from mfruitos.launcher.ui.components import Item, back_item, section
 from mfruitos.launcher.ui.screens.base import ListScreen
 from mfruitos.launcher.ui.screens.dialogs import confirm
 from mfruitos.system import system_setup
 from mfruitos.updater.version import is_newer, parse_version
 
 log = logging.getLogger(__name__)
+
+
+def clock(timestamp: float) -> str:
+    """"14:05" for today, otherwise as ``when`` says it."""
+    then = time.localtime(timestamp)
+    now = time.localtime()
+    if (then.tm_yday, then.tm_year) == (now.tm_yday, now.tm_year):
+        return time.strftime("%H:%M", then)
+    return when(timestamp)
 
 
 def when(timestamp: float) -> str:
@@ -248,32 +257,82 @@ class VersionListScreen(ListScreen):
 
 
 class InstallAppScreen(ListScreen):
-    """The Fruit Store: install, update, roll back, reset, uninstall and
-    delete apps (each app's page is ``store.StoreAppScreen``)."""
+    """The Fruit Store list (each app's page is ``store.StoreAppScreen``).
+
+    Opening it downloads the app list again and starts a quick update check
+    of mFruit OS and every installed app (``check_updates(quick=True)``), so
+    new versions and new apps show up at once. The list has three parts:
+
+    * **Updates** (its heading is the check's status): mFruit OS and each app
+      with a newer version, and *Update all* when two or more can be updated
+      together. An app's row opens its page on the update.
+    * **Available**: apps to install; one this device has not listed before
+      says *New*.
+    * **On this device**: installed apps, apps saved but not in the menu,
+      apps to repair, and uninstalled apps whose data is kept.
+
+    Rows keep their place by app ID, so the selection stays on the same app
+    when the check or the new list changes what is above it.
+    """
     title = "Fruit Store"
 
     def __init__(self, os):
         super().__init__(os)
         self.missing: dict = {}          # app id -> device requirements still missing
+        self.new_ids: set = set()        # apps listed for the first time on this device
+        self._opened = False
+        self._ids: list = []             # row IDs of the list last returned
 
     def _home(self):
         return getattr(getattr(self.os, "paths", None), "home", None)
 
     def on_show(self) -> None:
         self._check_requirements()
-        updater = getattr(self.os, "updater", None)
-        if updater is None or not hasattr(updater, "refresh_catalog"):
+        if not self._opened:             # opened, not uncovered by a page closing
+            self._opened = True
+            self._note_seen()
+            self.check()
+
+    def check(self) -> None:
+        """Download the list again and check every installed app (and mFruit OS)."""
+        os = self.os
+        updater = getattr(os, "updater", None)
+        if updater is None:
             return
+        if hasattr(updater, "refresh_catalog"):
+            def refreshed(changed):
+                if changed:
+                    self._check_requirements()
+                    self._note_seen()
+                    self.redraw()
 
-        def refreshed(changed):
-            if changed:
-                self._check_requirements()
+            def failed(exc):
+                # Offline or GitHub unavailable: the last list (or the bundled one) stays.
+                log.info("Fruit Store list not refreshed: %s", exc)
+            os.run_task("catalog-refresh", lambda: updater.refresh_catalog(force=True),
+                        refreshed, failed)
+        settings = getattr(os, "settings", None)
+        if hasattr(os, "check_updates") and (settings is None or
+                                             settings.get("updater.auto_check")):
+            os.check_updates(quiet=True, quick=True)
+
+    def _check_again(self) -> None:
+        self.check()
+        self.redraw()
+
+    def _note_seen(self) -> None:
+        from mfruitos.updater import catalog
+        home = self._home()
+        if not home:
+            return
+        ids = [item["id"] for item in catalog.entries(home)]
+
+        def done(new):
+            if new:
+                self.new_ids.update(new)
                 self.redraw()
-
-        def failed(exc):
-            # Offline or GitHub unavailable: the last list (or the bundled one) stays.
-            log.info("Fruit Store list not refreshed: %s", exc)
-        self.os.run_task("catalog-refresh", updater.refresh_catalog, refreshed, failed)
+        self.os.run_task("store-seen", lambda: catalog.note_seen(home, ids), done,
+                         lambda exc: log.info("Fruit Store seen list not saved: %s", exc))
 
     def _check_requirements(self) -> None:
         from mfruitos.updater import catalog
@@ -291,6 +350,17 @@ class InstallAppScreen(ListScreen):
             self.redraw()
         self.os.run_task("app-requirements", check, done, lambda exc: None)
 
+    # ------------------------------------------------------------ the list
+    def current_items(self) -> list[Item]:
+        items = self.items()
+        ids = [item.data.get("id") for item in items]
+        if ids != self._ids and 0 <= self.selected < len(self._ids):
+            key = self._ids[self.selected]
+            if key is not None and key in ids:
+                self.selected = ids.index(key)
+        self._ids = ids
+        return self._settle(items)
+
     def items(self) -> list[Item]:
         from mfruitos.updater import catalog
         os = self.os
@@ -303,51 +373,132 @@ class InstallAppScreen(ListScreen):
             entries.setdefault(app.id, dict(id=app.id, name=app.name,
                                            description=app.broken or "Saved on this device"))
         leftovers = {item.id: item for item in os.registry.leftovers()}
-        rows = []
+        updates, available, device = self._system_update(), [], []
         for app_id, item in entries.items():
             leftover = leftovers.pop(app_id, None)
             if leftover is not None and app_id not in local:
-                rows.append(self._leftover_row(leftover, catalogue.get(app_id)))
+                device.append(self._leftover_row(leftover, catalogue.get(app_id)))
                 continue
             saved = local.get(app_id)
             if saved is not None and app_id not in catalogue:
                 # Not in the catalogue (sideloaded, adopted daemon apps, ...):
-                # its page still offers uninstall and delete.
-                rows.append(Item(saved.name, lambda a=saved.id: self._open(a), icon="package",
-                                 value="Problem" if saved.broken else
-                                 "Installed" if app_id in installed else "On device",
-                                 subtitle=saved.broken or saved.description or item['description'],
-                                 tone="warning" if saved.broken else "success"))
+                # its page still offers updates, uninstall and delete.
+                added = app_id in installed and not saved.broken
+                update = self._update_text(None, saved) if added else None
+                if update:
+                    updates.append(self._update_row(saved.name, update, app_id))
+                    continue
+                device.append(Item(saved.name, lambda a=saved.id: self._open(a), kind="nav",
+                                   icon="package", data={"id": app_id},
+                                   value="Problem" if saved.broken else
+                                   (saved.version or "Installed") if added else "On device",
+                                   subtitle=saved.broken or saved.description or
+                                   item['description'],
+                                   tone="warning" if saved.broken else None))
                 continue
             # Only catalogue apps reach here broken (saved apps are listed when intact).
             broken = saved is not None and bool(saved.broken)
             present = saved is not None and not broken
             added = app_id in installed and not broken
-            newer = catalog.newer_version(item, saved.version) if present else None
+            pick = lambda i=item, p=present, a=added, b=broken: self._pick(i, p, a, b)
             if added:
-                newer = self._newest(newer, os.updater.info(app_id), saved.version)
-            rows.append(Item(item['name'],
-                lambda i=item, p=present, a=added, b=broken: self._pick(i, p, a, b),
-                icon="package",
-                value="Update" if added and newer else "Installed" if added else
-                "On device" if present else "Repair" if broken else "Download",
-                subtitle="App files are missing" if broken else
-                f"Version {newer} available" if added and newer else
-                self._needs_label(app_id) if self.missing.get(app_id) and not added else
-                item['description'],
-                tone="accent" if added and newer else "success" if added else
-                "warning" if broken else None))
+                update = self._update_text(item, saved)
+                if update:
+                    updates.append(self._update_row(item['name'], update, app_id, item))
+                else:
+                    device.append(Item(item['name'], pick, kind="nav", icon="package",
+                                       value=saved.version or "Installed",
+                                       subtitle=item['description'], data={"id": app_id}))
+            elif present or broken:
+                device.append(Item(item['name'], pick, icon="package", data={"id": app_id},
+                                   value="Repair" if broken else "On device",
+                                   subtitle="App files are missing" if broken else
+                                   "Saved; not in the Apps menu",
+                                   tone="warning" if broken else "muted"))
+            else:
+                needs = self.missing.get(app_id)
+                available.append(Item(item['name'], pick, icon="download", data={"id": app_id},
+                                      value="New" if app_id in self.new_ids else None,
+                                      tone="accent" if app_id in self.new_ids else
+                                      "warning" if needs else None,
+                                      subtitle=self._needs_label(app_id) if needs else
+                                      item['description']))
         for leftover in leftovers.values():
-            rows.append(self._leftover_row(leftover, None))
-        count = os.updates_available_count()
+            device.append(self._leftover_row(leftover, None))
+        available.sort(key=lambda row: row.value != "New")      # stable: list order kept
+        return self._sections(updates, available, device)
+
+    def _sections(self, updates: list, available: list, device: list) -> list[Item]:
+        os = self.os
+        count = len(os.updatable_apps()) if hasattr(os, "updatable_apps") else 0
+        if count > 1:
+            updates.insert(0, Item(f"Update all ({count})", lambda: os.push(confirm(
+                os, f"Update {count} apps?", "Each app keeps its data, and its current "
+                "version is restored if anything fails.", "Update all", os.update_all,
+                danger=False)), icon="download", tone="accent", data={"id": "update-all"}))
+        rows = [section(self._status(bool(updates)))] + updates
+        if available:
+            rows += [section("Available")] + available
+        if device:
+            rows += [section("On this device")] + device
+        busy = bool(getattr(os.updater, "busy", False))
         rows += [
+            section(),
+            Item("Check again", self._check_again, icon="refresh", enabled=not busy,
+                 data={"id": "check", "disabled_reason": "Checking…"}),
             Item("Update apps", lambda: os.push(UpdaterScreen(os)), kind="nav", icon="updater",
-                 value=f"{count} available" if count else None, tone="accent" if count else None),
-            Item("More sources", lambda: os.push(DiscoverScreen(os)), kind="nav", icon="search"),
-            Item("Local packages", lambda: os.push(LocalPackagesScreen(os)), kind="nav", icon="package"),
+                 subtitle="Versions, roll back, all apps", data={"id": "updater"}),
+            Item("More sources", lambda: os.push(DiscoverScreen(os)), kind="nav", icon="search",
+                 data={"id": "sources"}),
+            Item("Local packages", lambda: os.push(LocalPackagesScreen(os)), kind="nav",
+                 icon="package", data={"id": "packages"}),
             back_item(),
         ]
         return rows
+
+    def _status(self, updates: bool) -> str:
+        """The first heading: what the last (or running) check found."""
+        up = self.os.updater
+        if getattr(up, "busy", False):
+            return "Checking for updates…"
+        last = getattr(up, "last_check", 0)
+        if not isinstance(last, (int, float)) or not last:
+            return "Updates" if updates else "Not checked yet"
+        checked = f"checked {clock(last)}"
+        if getattr(up, "online", None) is False:
+            return f"Offline · {checked}"
+        retry = getattr(up, "retry_at", 0)
+        if isinstance(retry, (int, float)) and retry > time.time():
+            return f"GitHub busy · again at {time.strftime('%H:%M', time.localtime(retry))}"
+        return f"Updates · {checked}" if updates else f"No updates · {checked}"
+
+    def _system_update(self) -> list[Item]:
+        info = self.os.updater.info(OS_APP_ID)
+        latest = getattr(info, "latest", None)
+        if not (isinstance(latest, str) and latest and is_newer(latest, __version__)):
+            return []
+        return [self._update_row(OS_NAME, f"{__version__} → {latest}", OS_APP_ID,
+                                 action=self.os.open_system_update)]
+
+    def _update_text(self, item: dict | None, saved) -> str | None:
+        """"<installed> → <newer>" when the list's pin or a release is newer,
+        "New commits" for a git checkout behind its branch, else None."""
+        from mfruitos.updater import catalog
+        info = self.os.updater.info(saved.id)
+        if saved.kind == "os":
+            newer = self._newest(catalog.newer_version(item, saved.version), info,
+                                 saved.version)
+            return f"{saved.version or '?'} → {newer}" if newer else None
+        if getattr(info, "channel", None) == "git" and getattr(info, "update_available", False) \
+                and not getattr(info, "error", ""):
+            return "New commits"
+        return None
+
+    def _update_row(self, name: str, text: str, app_id: str, item: dict | None = None,
+                    action=None) -> Item:
+        return Item(name, action or (lambda: self._open(app_id, item, focus_update=True)),
+                    kind="nav", icon="up", value="Update", tone="accent", subtitle=text,
+                    data={"id": app_id})
 
     @staticmethod
     def _newest(pinned: str | None, info, installed: str) -> str | None:
@@ -374,13 +525,14 @@ class InstallAppScreen(ListScreen):
         return "Needs setup first" if self._packages_missing(app_id) else "Needs radio setup first"
 
     def _leftover_row(self, leftover, item: dict | None) -> Item:
-        return Item(leftover.name, lambda: self._open(leftover.id, item), icon="package",
-                    value="Data kept", tone="muted",
-                    subtitle="Uninstalled; install again or delete its data")
+        return Item(leftover.name, lambda: self._open(leftover.id, item), kind="nav",
+                    icon="package", value="Data kept", tone="muted", data={"id": leftover.id},
+                    subtitle="Uninstalled; install again or delete its data" if item else
+                    "Uninstalled; its data can be deleted")
 
-    def _open(self, app_id: str, item: dict | None = None) -> None:
+    def _open(self, app_id: str, item: dict | None = None, focus_update: bool = False) -> None:
         from mfruitos.launcher.ui.screens.store import StoreAppScreen
-        self.os.push(StoreAppScreen(self.os, app_id, item))
+        self.os.push(StoreAppScreen(self.os, app_id, item, focus_update=focus_update))
 
     def _pick(self, item: dict, saved: bool, installed: bool, broken: bool = False) -> None:
         os = self.os

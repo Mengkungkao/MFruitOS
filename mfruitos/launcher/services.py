@@ -23,6 +23,7 @@ from mfruitos.updater.installer import STEP_LABELS, STEPS, InstallError
 log = logging.getLogger("mfruitos.services")
 
 GESTURE_PRIORITY = ("single_click", "long_press", "double_click", "triple_click", "quad_click")
+CHECK_TASK = "check-updates"      # the update check's name in the jobs lane
 LED_TEST_SEQUENCE = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255), (0, 0, 0)]
 
 
@@ -69,11 +70,16 @@ class ScreenServices:
                   success: Callable[[Any], str], log_path: str = "",
                   on_success: Callable[[Any], None] | None = None,
                   steps: tuple = STEPS) -> ProgressScreen:
-        """Run an install-type job with a progress screen and LED feedback."""
-        if self.tasks.busy("jobs"):
+        """Run an install-type job with a progress screen and LED feedback.
+        A job waits for a running update check (the Fruit Store starts one
+        each time it opens), never for another job."""
+        waiting = self._waits_for_check()
+        if waiting is None:
             self.toast("Another update is running")
             return None
         screen = ProgressScreen(self, title, [(s, STEP_LABELS.get(s, s.title())) for s in steps])
+        if waiting:
+            screen.detail = "Waiting for the update check…"
         self.push(screen)
         self.led.show("update")
         self.backlight.wake()
@@ -101,6 +107,15 @@ class ScreenServices:
             self.refresh_registry(query_daemon=True)
         self.tasks.submit(title, lambda: work(progress), done, failed, lane="jobs")
         return screen
+
+    def _waits_for_check(self) -> bool | None:
+        """False: the jobs lane is free. True: only the update check runs, so
+        a job can queue behind it. None: another job runs or waits."""
+        if not self.tasks.busy("jobs"):
+            return False
+        if self.tasks.active.get("jobs") == CHECK_TASK and not self.tasks.pending("jobs"):
+            return True
+        return None
 
     # ------------------------------------------------------------ launching
     def launch_app(self, app_id: str, source: str = "home") -> bool:
@@ -225,7 +240,10 @@ class ScreenServices:
             return "Not checked yet"
         return "Up to date · " + when(self.updater.last_check)
 
-    def check_updates(self, quiet: bool = False) -> None:
+    def check_updates(self, quiet: bool = False, quick: bool = False) -> None:
+        """Check mFruit OS and every installed app for updates (jobs lane).
+        ``quick``: the Fruit Store's check on opening, which asks GitHub's API
+        only about repositories with a new release (UpdateService.check)."""
         if self.tasks.busy("jobs"):
             if not quiet:
                 self.toast("Updater is busy")
@@ -248,7 +266,9 @@ class ScreenServices:
                            "success" if not count and not errors else "")
         self.updater.busy = True
         self.request_render()
-        self.tasks.submit("check-updates", lambda: self.updater.check(entries), done,
+        work = (lambda: self.updater.check(entries, quick=True)) if quick else (
+            lambda: self.updater.check(entries))
+        self.tasks.submit(CHECK_TASK, work, done,
                           lambda exc: (setattr(self.updater, "busy", False),
                                        self.toast(str(exc)[:40], "error")), lane="jobs")
 
@@ -376,9 +396,15 @@ class ScreenServices:
             self.start_job(f"Update {name}", work, lambda r: f"{r.name} {r.version} installed")
             return
 
-    def update_all(self) -> None:
+    def updatable_apps(self) -> list:
+        """[(app, UpdateInfo)] that ``update_all`` updates: installed apps
+        whose release or git check found something newer."""
         targets = [(a, self.updater.info(a.id)) for a in self.registry.apps()]
-        targets = [(a, i) for a, i in targets if i and i.update_available and not i.error]
+        return [(a, i) for a, i in targets if i and i.update_available and not i.error
+                and i.channel in ("release", "git")]
+
+    def update_all(self) -> None:
+        targets = self.updatable_apps()
         if any(a.running for a, _ in targets):
             self.toast("Stop running apps before updating")
             return

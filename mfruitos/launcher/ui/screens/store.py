@@ -2,7 +2,8 @@
 
 The Fruit Store list itself is ``InstallAppScreen`` (updater.py). Every action
 here asks first and then calls a shared service (``uninstall_app``,
-``delete_app_data``, ``reset_app``, ``install_app_version``, ``rollback_app``),
+``delete_app_data``, ``reset_app``, ``install_app_version``, ``rollback_app``,
+``git_update``),
 the same ones ``mfruitctl`` uses; nothing here touches files or processes.
 
 Removing an app takes two separate steps, each with its own question:
@@ -80,10 +81,12 @@ def ask_reset(os, app_id: str) -> None:
 class StoreAppScreen(ListScreen):
     """One app in the Fruit Store: installed, or uninstalled with data kept."""
 
-    def __init__(self, os, app_id: str, catalog_item: dict | None = None):
+    def __init__(self, os, app_id: str, catalog_item: dict | None = None,
+                 focus_update: bool = False):
         super().__init__(os)
         self.app_id = app_id
         self.catalog_item = catalog_item
+        self.focus_update = focus_update     # opened from the Store's Updates: start on it
 
     def on_show(self) -> None:
         app = self.os.registry.get(self.app_id)
@@ -93,6 +96,9 @@ class StoreAppScreen(ListScreen):
             return
         self.title = app.name if app else leftover.name
         self.subtitle = "Fruit Store"
+        if self.focus_update:
+            self.focus_update = False
+            self.select_id("update")
 
     def items(self) -> list[Item]:
         app = self.os.registry.get(self.app_id)
@@ -121,7 +127,7 @@ class StoreAppScreen(ListScreen):
                     is_newer(info.latest, app.version or "0"):
                 rows.append(Item(f"Update to {info.latest}",
                                  lambda: os.install_app_version(app.id, info.latest),
-                                 icon="download", tone="accent"))
+                                 icon="download", tone="accent", data={"id": "update"}))
             elif newer:
                 # A newer pinned version in the Fruit Store list (apps without
                 # GitHub releases are updated this way).
@@ -129,7 +135,7 @@ class StoreAppScreen(ListScreen):
                     os, f"Update to {newer}?", f"Install {app.name} {newer} from the Fruit "
                     "Store. Its data stays, and the current version is restored if "
                     "anything fails.", "Update", lambda: os.install_catalog_app(app.id),
-                    danger=False)), icon="download", tone="accent"))
+                    danger=False)), icon="download", tone="accent", data={"id": "update"}))
             if app.previous_version:
                 rows.append(Item(f"Roll back to {app.previous_version}", lambda: os.push(confirm(
                     os, "Roll back?", f"Switch {app.name} back to {app.previous_version}. "
@@ -138,6 +144,12 @@ class StoreAppScreen(ListScreen):
             else:
                 rows.append(Item("Roll back", None, icon="rollback", enabled=False,
                                  data={"disabled_reason": "No earlier version on this device"}))
+        elif info is not None and info.channel == "git" and info.update_available \
+                and not info.error:
+            # A git checkout behind its branch (adopted daemon apps).
+            rows.append(Item("Update now", lambda: os.git_update(app.id), icon="download",
+                             tone="accent", subtitle="New commits on " + info.latest,
+                             data={"id": "update"}))
         rows.append(Item("Updates and versions", lambda: os.open_app_updates(app.id),
                          kind="nav", icon="updater"))
         if app.kind == "os":
