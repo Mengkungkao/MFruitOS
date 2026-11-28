@@ -492,4 +492,3 @@ class HomeStoreEntryTests(TempHomeTestCase):
         infos["alpha"].update_available = False
         self.assertEqual(store().badge, 0)
         self.assertEqual(home._subtitle(store()), ("Get apps and updates", "muted"))
-
