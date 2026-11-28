@@ -26,11 +26,12 @@ class AppInstallerScreenTests(TempHomeTestCase):
         self.os.toast = Mock()
         self.os.flush_settings = Mock()
         self.os.refresh_registry = Mock()
-        self.os.updater = Mock()
+        self.os.updater = Mock(busy=False, last_check=0, online=None, retry_at=0)
         self.os.home_screen = HomeScreen(self.os)
         self.os.home_screen.focus_key = Mock()
         self.os.start_job = Mock()
         self.os.run_task = Mock()
+        self.os.check_updates = Mock()
         self.item = dict(id="demo", name="Demo", description="Example app")
         self.catalog = patch("mfruitos.updater.catalog.entries", return_value=[self.item])
         self.catalog.start()
@@ -44,20 +45,37 @@ class AppInstallerScreenTests(TempHomeTestCase):
     def rows(self):
         return InstallAppScreen(self.os).items()
 
+    def row(self, label="Demo", rows=None):
+        rows = self.rows() if rows is None else rows
+        return next(i for i in rows if i.label == label and i.kind != "section")
+
+    @staticmethod
+    def heading(rows, label):
+        """The section heading the row ``label`` is listed under."""
+        current = None
+        for item in rows:
+            if item.kind == "section":
+                current = item.label
+            elif item.label == label:
+                return current
+        raise AssertionError(f"{label} is not listed")
+
     def test_opening_the_store_downloads_the_list_in_the_background(self):
         tasks = []
         self.os.run_task = lambda name, fn, done, error=None, lane="quick": tasks.append(
             (name, fn, done, error, lane))
+        self.os.check_updates = Mock()
         screen = InstallAppScreen(self.os)
         screen.redraw = Mock()
         screen.on_show()
         name, fn, done, error, lane = next(t for t in tasks if t[0] == "catalog-refresh")
-        self.assertEqual((name, fn, lane), ("catalog-refresh", self.os.updater.refresh_catalog,
-                                            "quick"))
+        self.assertEqual(lane, "quick")
+        fn()                               # every time it opens, not every 5 minutes
+        self.os.updater.refresh_catalog.assert_called_once_with(force=True)
         done(False)
         screen.redraw.assert_not_called()
         done(True)
-        screen.redraw.assert_called_once()
+        screen.redraw.assert_called()
         error(OSError("offline"))          # the last list stays, no error toast
         self.os.toast.assert_not_called()
 
@@ -68,8 +86,10 @@ class AppInstallerScreenTests(TempHomeTestCase):
         self.os.start_job.assert_not_called()
 
     def test_download_requires_confirmation_and_success_adds_app(self):
-        row = self.rows()[0]
-        self.assertEqual(row.value, "Download")
+        rows = self.rows()
+        row = self.row(rows=rows)
+        self.assertEqual((self.heading(rows, "Demo"), row.value, row.subtitle),
+                         ("Available", None, "Example app"))
         row.action()
         self.os.start_job.assert_not_called()
         dialog = self.os.push.call_args.args[0]
@@ -90,8 +110,10 @@ class AppInstallerScreenTests(TempHomeTestCase):
         # "Installed" was a dead end; Repair reinstalls from the pinned source.
         self.saved(broken="Working directory missing")
         self.os.settings.set("apps.installed_ids", ["demo"])
-        row = self.rows()[0]
-        self.assertEqual(row.value, "Repair")
+        rows = self.rows()
+        row = self.row(rows=rows)
+        self.assertEqual((self.heading(rows, "Demo"), row.value),
+                         ("On this device", "Repair"))
         row.action()
         dialog = self.os.push.call_args.args[0]
         self.assertNotIsInstance(dialog, AppDetailScreen)
@@ -107,7 +129,7 @@ class AppInstallerScreenTests(TempHomeTestCase):
         self.os.settings.set("apps.installed_ids", ["other"])
         self.os.settings.set_app_flag("demo", "hidden", True)
         self.os.settings.set_app_flag("demo", "autostart", True)
-        row = self.rows()[0]
+        row = self.row()
         self.assertEqual(row.value, "On device")
         row.action()
         dialog = self.os.push.call_args.args[0]
@@ -124,10 +146,12 @@ class AppInstallerScreenTests(TempHomeTestCase):
         self.os.start_job.assert_not_called()
 
     def test_installed_app_opens_management(self):
-        self.saved()
+        self.saved(version="2.1.0")
         self.os.settings.set("apps.installed_ids", ["demo"])
-        row = self.rows()[0]
-        self.assertEqual(row.value, "Installed")
+        rows = self.rows()
+        row = self.row(rows=rows)
+        self.assertEqual((self.heading(rows, "Demo"), row.value, row.kind),
+                         ("On this device", "2.1.0", "nav"))
         row.action()
         self.assertIsInstance(self.os.push.call_args.args[0], StoreAppScreen)
         self.os.start_job.assert_not_called()
@@ -140,12 +164,16 @@ class AppInstallerScreenTests(TempHomeTestCase):
         self.os.registry._entries["demo"].kind = "os"
         self.os.settings.set("apps.installed_ids", ["demo"])
         self.os.updater.info.return_value = None
-        row = self.rows()[0]
-        self.assertEqual((row.value, row.subtitle), ("Update", "Version 0.5.0 available"))
+        rows = self.rows()
+        row = self.row(rows=rows)
+        self.assertEqual((row.value, row.subtitle), ("Update", "0.4.0 → 0.5.0"))
+        self.assertEqual(self.heading(rows, "Demo"), "Updates")
         row.action()
         page = self.os.push.call_args.args[0]
         self.assertIsInstance(page, StoreAppScreen)
-        update = next(i for i in page.items() if i.label == "Update to 0.5.0")
+        page.on_show()                     # opened on the update
+        update = page.current_items()[page.selected]
+        self.assertEqual(update.label, "Update to 0.5.0")
         update.action()
         dialog = self.os.push.call_args.args[0]
         self.assertEqual([i.label for i in dialog.items()], ["Cancel", "Update"])
@@ -161,20 +189,24 @@ class AppInstallerScreenTests(TempHomeTestCase):
         self.saved(version="1.0.2")
         self.os.registry._entries["demo"].kind = "os"
         self.os.settings.set("apps.installed_ids", ["demo"])
-        self.os.updater.info.return_value = SimpleNamespace(update_available=True, latest="1.1.0")
-        row = self.rows()[0]
-        self.assertEqual((row.value, row.subtitle), ("Update", "Version 1.1.0 available"))
+        self.os.updater.info.return_value = SimpleNamespace(
+            channel="release", update_available=True, latest="1.1.0", error="")
+        row = self.row()
+        self.assertEqual((row.value, row.subtitle), ("Update", "1.0.2 → 1.1.0"))
         row.action()
         page = self.os.push.call_args.args[0]
         self.assertTrue(any(i.label == "Update to 1.1.0" for i in page.items()))
         # an older release than the list's pin does not hide the pin
         self.item.update(version="1.2.0")
-        row = self.rows()[0]
-        self.assertEqual(row.subtitle, "Version 1.2.0 available")
+        row = self.row()
+        self.assertEqual(row.subtitle, "1.0.2 → 1.2.0")
         # and nothing newer anywhere is no update
         self.item.update(version="1.0.2")
-        self.os.updater.info.return_value = SimpleNamespace(update_available=False, latest="1.0.2")
-        self.assertEqual(self.rows()[0].value, "Installed")
+        self.os.updater.info.return_value = SimpleNamespace(
+            channel="release", update_available=False, latest="1.0.2", error="")
+        rows = self.rows()
+        self.assertEqual((self.heading(rows, "Demo"), self.row(rows=rows).value),
+                         ("On this device", "1.0.2"))
 
     def test_same_or_older_store_version_is_no_update(self):
         self.os.settings.set("apps.installed_ids", ["demo"])
@@ -184,8 +216,9 @@ class AppInstallerScreenTests(TempHomeTestCase):
                 self.item.update(native=native, version="0.5.0")
                 self.saved(version=version)
                 self.os.registry._entries["demo"].kind = "os"
-                row = self.rows()[0]
-                self.assertEqual(row.value, "Installed")
+                rows = self.rows()
+                self.assertEqual((self.heading(rows, "Demo"), self.row(rows=rows).value),
+                                 ("On this device", version))
                 page = StoreAppScreen(self.os, "demo", self.item)
                 self.assertFalse([i for i in page.items() if i.label.startswith("Update to")])
 
@@ -207,8 +240,10 @@ class AppInstallerScreenTests(TempHomeTestCase):
         self.saved("broken", broken="App files missing (wifi_config_app.py)")
         rows = self.rows()
         labels = [i.label for i in rows]
-        self.assertEqual(labels, ["Demo", "Broken", "Custom", "Whisplay-Wifi-Config",
-                                  "Update apps", "More sources", "Local packages", "Back"])
+        self.assertEqual(labels, ["Not checked yet", "Available", "Demo",
+                                  "On this device", "Broken", "Custom", "Whisplay-Wifi-Config",
+                                  "", "Check again", "Update apps", "More sources",
+                                  "Local packages", "Back"])
         broken = rows[labels.index("Broken")]
         self.assertEqual((broken.value, broken.subtitle),
                          ("Problem", "App files missing (wifi_config_app.py)"))
@@ -284,8 +319,9 @@ class RadioRequirementTests(AppInstallerScreenTests):
 
     def test_missing_radio_setup_is_shown_and_explained_before_install(self):
         screen = self.screen(["The radio is not set up"])
-        row = screen.items()[0]
-        self.assertEqual((row.value, row.subtitle), ("Download", "Needs radio setup first"))
+        row = self.row(rows=screen.items())
+        self.assertEqual((row.value, row.subtitle, row.tone),
+                         (None, "Needs radio setup first", "warning"))
         row.action()
         dialog = self.os.push.call_args.args[0]
         self.assertIn("LoRa radio", dialog.message)
@@ -293,12 +329,12 @@ class RadioRequirementTests(AppInstallerScreenTests):
 
     def test_a_native_radio_app_asks_for_the_radio_setup_before_installing(self):
         self.item.update(native=True, version="0.4.0")
-        self.screen(["The radio is not set up"]).items()[0].action()
+        self.row(rows=self.screen(["The radio is not set up"]).items()).action()
         dialog = self.os.push.call_args.args[0]
         self.assertIn("Set up the LoRa radio first", dialog.message)
 
     def test_ready_radio_shows_the_normal_description(self):
-        row = self.screen([]).items()[0]
+        row = self.row(rows=self.screen([]).items())
         self.assertEqual(row.subtitle, "Example app")
 
     def test_shipped_catalogue_requirements_are_known(self):

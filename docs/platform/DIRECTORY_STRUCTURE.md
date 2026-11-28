@@ -123,6 +123,7 @@ Physical device validation (level 5) is a recorded procedure, not a test file
 ├── state/  (0700)              launcher.lock, tickets/, runs/, launch-policy, control.sock,
 │                               pending-installs.json (apps queued by install.sh --radio),
 │                               bundled-updates.json (bundled app versions tried),
+│                               store-seen.json (apps the Fruit Store has listed, for New),
 │                               keys.sock, power.sock, sugar-wifi-conf.json (generated),
 │                               hotspot.json (a Wi-Fi chip that stopped sending as a hotspot),
 │                               pisugar-services-disabled (PiSugar

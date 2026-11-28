@@ -122,7 +122,7 @@ wrapper's `mfruit.page.key` command. See [SDK](../apps/SDK.md#keyboard-input-and
 | main (event loop) | all UI and lifecycle state, rendering, timers; sleeps until the next event |
 | `daemon-events` | reads the subscription socket, posts events to the loop, reconnects with backoff |
 | `task-quick` | system info, diagnostics, release lists |
-| `task-jobs` | update checks, installs, uninstalls (one at a time) |
+| `task-jobs` | update checks, installs, uninstalls (one at a time; an install may wait behind an update check, never behind another job) |
 | `task-bluetooth` | serialized BlueZ queries, discovery and device actions |
 | `bt-agent` | pairing prompts and asynchronous confirmation replies on GLib |
 | `task-cleanup` | app shutdown without blocking other worker lanes |

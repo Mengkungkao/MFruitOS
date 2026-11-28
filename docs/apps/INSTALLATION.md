@@ -14,14 +14,38 @@ to autostart.
 | Git checkout | an app cloned and registered by its own installer | adopted app with commit-tracking updates |
 | Adopted daemon app | any app registered directly with whisplay-daemon | launchable through the gate; not a native package |
 
+## The Fruit Store on the device
+
+*Home → Fruit Store* (its entry shows how many updates there are). Each time
+it opens, the Store downloads its list again and checks mFruit OS and every
+installed app for a newer version, in the background
+([ADR 0017](../platform/ADR/0017-fruit-store-checks-on-opening.md)). The list
+has three parts:
+
+| Part | What is in it | Select |
+|---|---|---|
+| **Updates** (the heading says what the check found and when) | mFruit OS when a newer version is out; each app with a newer release, a newer Store version or new commits on its git branch; **Update all (N)** when two or more can be updated together | the app's page, on its update (mFruit OS: System update) |
+| **Available** | apps to install; one this device has not listed before says **New** and comes first; *Needs setup first* / *Needs radio setup first* when the device lacks something | asks, then installs |
+| **On this device** | installed apps with their version, *On device* (saved, not in the menu), *Repair* (files missing), *Data kept* (uninstalled) | the app's page, or asks to add or repair |
+
+Below them: **Check again** (the same download and check), **Update apps**
+(every app's versions and roll back), **More sources** and **Local packages**.
+
+The check reads each repository's release page on github.com, and asks
+GitHub's API only about a release it has not seen
+([Update and rollback](UPDATE_ROLLBACK.md#update-checks)). An install chosen
+while the check runs waits for it. With `updater.auto_check` off, the Store
+checks only on *Check again*.
+
 ## Curated catalogue
 
 `config/catalog.json` lists reviewed apps with a pinned commit (`ref`), the
 archive `url`, its `sha256`, the Python `entry` and pip `dependencies`.
 
 The Fruit Store downloads the same file from the default branch of
-`system.repository` when it is opened (and when `mfruitctl catalog` lists),
-at most every 5 minutes, so a new app appears without an OS update. A usable
+`system.repository` each time it is opened (GitHub's CDN may still serve a
+copy up to 5 minutes old), and `mfruitctl catalog` does when it lists (at most
+every 5 minutes), so a new app appears without an OS update. A usable
 download replaces the list shipped with the OS (an app removed online leaves
 the Store list; installed apps stay) and is kept in `cache/catalog.json`.
 Offline, the last downloaded list, or the shipped one, is shown. Entries this
@@ -47,7 +71,7 @@ and is installed exactly as published: steps 2–4 are skipped. Only its
 `manifest.json` `id` and `version` must match the entry's `id` and `version`.
 Its own hooks run, and it updates from its GitHub releases like any native
 app. When the Fruit Store list names a newer `version` than the installed one,
-the Store row shows **Update** and the app's page offers **Update to
+the app is listed under **Updates** and its page offers **Update to
 <version>** (the same pinned install; data kept, previous version restored on
 failure), so an app without GitHub releases still gets new versions. For the
 owner's apps the list's pins follow their releases by themselves

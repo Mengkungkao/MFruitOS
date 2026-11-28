@@ -228,7 +228,13 @@ class ScreenServices:
 
     # ------------------------------------------------------------ updater
     def updates_available_count(self) -> int:
-        return self.updater.update_count()
+        """What the Fruit Store's Updates list holds (Home's badge): mFruit OS
+        when a newer version is out, and each app *Update all* updates."""
+        from mfruitos.updater.version import is_newer
+        system = self.updater.info(OS_APP_ID)
+        latest = getattr(system, "latest", None)
+        newer_os = isinstance(latest, str) and bool(latest) and is_newer(latest, __version__)
+        return int(newer_os) + len(self.updatable_apps())
 
     def updater_summary(self) -> str:
         from mfruitos.launcher.ui.screens.updater import when
@@ -398,8 +404,10 @@ class ScreenServices:
 
     def updatable_apps(self) -> list:
         """[(app, UpdateInfo)] that ``update_all`` updates: installed apps
-        whose release or git check found something newer."""
-        targets = [(a, self.updater.info(a.id)) for a in self.registry.apps()]
+        whose release or git check found something newer. An app whose files
+        are missing is left out: it needs Repair, and the Fruit Store lists it
+        under *On this device*, not under Updates."""
+        targets = [(a, self.updater.info(a.id)) for a in self.registry.apps() if not a.broken]
         return [(a, i) for a, i in targets if i and i.update_available and not i.error
                 and i.channel in ("release", "git")]
 

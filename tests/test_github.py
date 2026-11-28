@@ -170,5 +170,85 @@ class GitHubTests(TempHomeTestCase):
         self.assertIsNone(pick_asset(Release("1.0.0", "v1.0.0"), "weather"))
 
 
+
+class PageGitHub(GitHubClient):
+    """Answers HEAD requests from ``answer``; any API request fails the test."""
+
+    def __init__(self, cache_dir, answer):
+        super().__init__(cache_dir)
+        self.answer = answer
+        self.heads = []
+
+    def _head(self, url, headers):
+        check_url(url)
+        self.heads.append((url, dict(headers)))
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
+
+    def _request(self, url, headers):
+        raise AssertionError(f"unexpected request {url}")
+
+
+class LatestReleasePageTests(TempHomeTestCase):
+    """``latest_release_tag``: the Fruit Store's check reads the release page,
+    which spends none of GitHub's 60 API calls an hour (ADR 0017)."""
+
+    def tag(self, answer):
+        gh = PageGitHub(self.paths.cache_dir, answer)
+        return gh, gh.latest_release_tag("Mengkungkao", "mCode")
+
+    def test_the_redirect_names_the_latest_release(self):
+        gh, tag = self.tag((302, "https://github.com/Mengkungkao/mCode/releases/tag/v0.3.0"))
+        self.assertEqual(tag, "v0.3.0")
+        self.assertEqual(gh.heads[0][0], "https://github.com/Mengkungkao/mCode/releases/latest")
+        self.assertNotIn("Authorization", gh.heads[0][1])
+        for location, expected in (("/Mengkungkao/mCode/releases/tag/v1.0.0", "v1.0.0"),
+                                   ("https://github.com/mengkungkao/mcode/releases/tag/"
+                                    "v1.0.0%2Bbuild.2", "v1.0.0+build.2")):
+            with self.subTest(location=location):
+                self.assertEqual(self.tag((302, location))[1], expected)
+
+    def test_no_release_is_none(self):
+        self.assertIsNone(self.tag((302, "https://github.com/Mengkungkao/mCode/releases"))[1])
+
+    def test_failures_are_typed(self):
+        for answer, error in (((404, ""), NotFoundError), ((200, ""), GitHubError),
+                              ((302, ""), GitHubError),
+                              ((301, "https://github.com/Mengkungkao/other/releases/latest"),
+                               GitHubError),
+                              ((302, "https://github.com/Mengkungkao/mCode/releases/tag/"),
+                               GitHubError),
+                              (urllib.error.URLError("Name or service not known"), OfflineError),
+                              (TimeoutError("timed out"), OfflineError),
+                              (ConnectionResetError("reset"), OfflineError)):
+            with self.subTest(answer=answer):
+                with self.assertRaises(error):
+                    self.tag(answer)
+
+    def test_the_api_rate_limit_does_not_stop_it(self):
+        gh = PageGitHub(self.paths.cache_dir,
+                        (302, "https://github.com/Mengkungkao/mCode/releases/tag/v0.3.0"))
+        gh.rate_remaining, gh.rate_reset = 0, 4_000_000_000
+        with self.assertRaises(RateLimitError):
+            gh.releases("Mengkungkao", "mCode")
+        self.assertEqual(gh.latest_release_tag("Mengkungkao", "mCode"), "v0.3.0")
+
+    def test_the_transport_sends_head_and_does_not_follow_the_redirect(self):
+        gh = GitHubClient(self.paths.cache_dir)
+        sent = []
+
+        def open_(request, timeout=None):
+            sent.append(request)
+            raise http_error(302, {"Location": "https://github.com/o/r/releases/tag/v2.0.0"})
+        gh._head_opener = type("Opener", (), {"open": staticmethod(open_)})()
+        self.assertEqual(gh.latest_release_tag("o", "r"), "v2.0.0")
+        self.assertEqual(sent[0].get_method(), "HEAD")
+        # urllib's own redirect handling hands the redirect back instead of following it
+        from mfruitos.updater.github import _NoRedirect
+        self.assertIsNone(_NoRedirect().redirect_request(sent[0], None, 302, "Found", {},
+                                                         "https://github.com/o/r/x"))
+
+
 if __name__ == "__main__":
     unittest.main()

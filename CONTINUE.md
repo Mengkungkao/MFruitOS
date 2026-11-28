@@ -6,7 +6,33 @@ History: [docs/quality/records/](docs/quality/records/README.md) (the previous
 hand-off is preserved verbatim in
 [2026-10-01-handoff.md](docs/quality/records/2026-10-01-handoff.md)).
 
-## Session 2026-11-27 — Wi-Fi setup from a hotspot with QR codes (committed as 838d7ae; the board fixes below are uncommitted)
+## Session 2026-11-28 — the Fruit Store checks every app each time it opens (uncommitted; the owner commits)
+
+The owner: starting the Fruit Store must always check every app (and apps
+added later) for a new version, and the Store's screen should be easier to
+use ([ADR 0017](docs/platform/ADR/0017-fruit-store-checks-on-opening.md),
+[record](docs/quality/records/2026-11-28-store-checks-on-opening.md)).
+
+| # | Step | Status |
+|---|---|---|
+| F1 | `GitHubClient.latest_release_tag`: HEAD `github.com/<repo>/releases/latest`, no redirect followed, no API call, not stopped by the API limit | IMPLEMENTED, AUTOMATED; read live for 5 of the owner's repositories from the dev machine |
+| F2 | `UpdateService.check(quick=True)` / `_reuse`: the API only for a release the last lookup did not list, a lookup older than the check interval, pre-releases on, or an unclear page; reused results keep their `checked_at` | IMPLEMENTED, AUTOMATED |
+| F3 | Store opening: list downloaded again (`force=True`) + `check_updates(quiet=True, quick=True)`, once per visit (not when a page closes), follows `updater.auto_check`; *Check again* | IMPLEMENTED, AUTOMATED |
+| F4 | Store list: status heading → Updates (mFruit OS, apps, git checkouts, *Update all (N)* from 2) → Available (**New** from `state/store-seen.json`, first) → On this device; selection kept by app ID; update rows open the page on the update; git *Update now* on the page; Home's Fruit Store badge + subtitle | IMPLEMENTED, AUTOMATED; previews 05, 37, 37a, 37b, 37d, 37e |
+| F5 | An install waits behind the update check (`_waits_for_check`), never behind another job; *Update all* leaves out apps to repair | IMPLEMENTED, AUTOMATED (real worker threads, synchronized on events) |
+| F6 | Previews/self-test no longer download the Store list or check (they did download the list before) | DONE |
+| F7 | Negative controls: 8, each fails without its protection | DONE |
+| F8 | On a board: open the Store, see the check, an update, *New*, an install during the check | NOT VERIFIED (not deployed) |
+
+Note: during this session someone staged an earlier state of the source
+files (`git diff --cached`); `services.py` and `updater.py` changed after
+that. Stage again before committing.
+
+Next: deploy to a board (`scripts/deploy.sh`), open the Store with an app
+that has a newer release, and record it. The owner commits and decides when
+to release.
+
+## Session 2026-11-27 — Wi-Fi setup from a hotspot with QR codes (committed as 838d7ae; the board fixes as b904a1c)
 
 The owner: when the device is not on Wi-Fi, it should make its own hotspot,
 show a QR code, and a phone should scan, choose and join a network from a

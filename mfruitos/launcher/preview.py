@@ -169,6 +169,10 @@ def run_preview(outdir: str | None) -> int:
         rt._daemon_apps = live
         rt.focus.connected = True
         rt.registry.refresh(live)
+        # Previews (the TEST step of a system update) never reach GitHub: the
+        # Fruit Store's list download and update check are left out.
+        rt.updater.refresh_catalog = lambda force=False: False
+        rt.check_updates = lambda quiet=False, quick=False: None
         now = time.time()
         rt.updater.last_check = now
         rt.updater.online = True
@@ -207,6 +211,8 @@ def run_preview(outdir: str | None) -> int:
         rt.settings.set("display.theme", "light")
         shot("04-home-light")
         rt.settings.set("display.theme", "dark")
+        rt.home_screen.focus_key("os.installer")
+        shot("05-home-store")
         rt.home_screen.selected = 0
 
         shot("10-settings", settings.SettingsScreen(rt))
@@ -228,9 +234,25 @@ def run_preview(outdir: str | None) -> int:
         shot("30-updater", updater.UpdaterScreen(rt))
         shot("31-app-update", updater.AppUpdateScreen(rt, "weather"))
         shot("32-git-update", updater.AppUpdateScreen(rt, "whisplay-lora-walkie"))
-        shot("37-install-app", updater.InstallAppScreen(rt))
+        # The list as a device that has seen every app but mCode Studio shows it.
+        from mfruitos.updater import catalog
+        catalog.note_seen(paths.home, [i["id"] for i in catalog.entries(paths.home)
+                                       if i["id"] != "mcode"])
+        store_list = updater.InstallAppScreen(rt)
+        shot("37-install-app", store_list, keep=True)
+        for _ in range(3):
+            store_list.handle("next")
+        shot("37a-store-available", keep=True)
+        for _ in range(3):
+            store_list.handle("next")
+        shot("37d-store-on-device", keep=True)
+        rt.updater.busy = True
+        store_list.selected = 0
+        shot("37e-store-checking")
+        rt.updater.busy = False
+        rt.router.pop()
         from mfruitos.launcher.ui.screens import store
-        shot("37b-store-app", store.StoreAppScreen(rt, "weather"))
+        shot("37b-store-app", store.StoreAppScreen(rt, "weather", focus_update=True))
         store.ask_uninstall(rt, "weather")
         shot("37c-store-uninstall", rt.router.top)
         shot("38-local-packages", updater.LocalPackagesScreen(rt))

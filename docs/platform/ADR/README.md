@@ -25,4 +25,5 @@ rewritten to change its decision; a later record supersedes it.
 | [0014](0014-releases-and-catalogue-follow.md) | Releases publish themselves; the Fruit Store follows verified releases | Accepted 2026-10-12 |
 | [0015](0015-system-setup-from-releases.md) | The system setup follows System updates, from the official release | Accepted 2026-10-12 |
 | [0016](0016-hotspot-wifi-setup.md) | Wi-Fi setup from a hotspot, with QR codes on the screen | Accepted 2026-11-27 |
+| [0017](0017-fruit-store-checks-on-opening.md) | The Fruit Store checks every app each time it opens | Accepted 2026-11-28 |
 | [0006](0006-settings-provider-apps.md) | Settings provider apps instead of a hard-coded Wi-Fi app | **Proposed** — awaiting the owner's decision |

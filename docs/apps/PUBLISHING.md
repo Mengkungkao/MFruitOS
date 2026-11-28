@@ -29,7 +29,10 @@ push to the default branch, and their `.github/workflows/release.yml` runs the
 tests, builds the package with its checksum and publishes `v<version>` from
 that commit ([ADR 0014](../platform/ADR/0014-releases-and-catalogue-follow.md)).
 Copy one of them for a new app. Devices with the app installed are offered
-the version at their next update check (every 12 hours, or *Check now*).
+the version the next time the Fruit Store opens, or at their next update check
+(every 12 hours, or *Check now*). A device installing the app for the first
+time gets the Store's pinned version until the catalogue sync moves the pin
+([ADR 0017](../platform/ADR/0017-fruit-store-checks-on-opening.md)).
 
 ## Before you publish
 

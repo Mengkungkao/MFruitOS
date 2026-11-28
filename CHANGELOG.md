@@ -7,6 +7,31 @@ the OS version.
 ## Unreleased
 
 ### Added
+- **The Fruit Store checks for updates and new apps each time it opens.**
+  It downloads its list again and checks mFruit OS and every installed app
+  in the background, so a new release shows up the next time the Store opens
+  (mCode 0.3.0 had been out for hours while the Store still offered 0.1.8).
+  The check reads each app's release page on github.com and asks GitHub's
+  API only about a release it has not seen, so opening the Store often does
+  not use up GitHub's 60 calls an hour, which every device at home shares.
+  *Check again* at the bottom runs it again. With automatic checks off, the
+  Store checks only on *Check again*.
+- **A clearer Fruit Store list**, in three parts:
+  - **Updates** first, under a heading that says what the check found and
+    when (*Updates · checked 14:05*, *Checking for updates…*, *Offline*).
+    Each row reads *0.6.2 → 0.6.3* and opens the app's page with the update
+    already selected. mFruit OS is listed here when a newer version is out,
+    and **Update all (N)** appears when two or more apps can be updated.
+  - **Available**: apps to install. An app this device has not seen in the
+    Store before says **New** and comes first.
+  - **On this device**: installed apps with their version, apps to repair,
+    and uninstalled apps whose data is kept.
+
+  The selection stays on the same app when the check adds rows above it.
+  Home's Fruit Store entry shows the number of updates. An app's page offers
+  *Update now* for an app installed from a git checkout that is behind its
+  branch.
+
 - **Wi-Fi setup from a hotspot, with QR codes on the screen** (Settings →
   Wi-Fi → Hotspot Setup). When the device has been without a network for
   two minutes on the Home screen, it opens this by itself. The device
@@ -62,6 +87,15 @@ the OS version.
   card is missing, it says so instead of passing on another card (on
   2026-10-22 the Audio check said OK on an Orange Pi whose Whisplay card had
   not started: the board has a sound card of its own).
+
+### Changed
+- An install chosen while an update check runs now waits for the check
+  (*Waiting for the update check…*) instead of being refused with *Another
+  update is running*.
+- *Update all* leaves out an app whose files are missing. Such an app needs
+  *Repair*.
+- Screen previews (and the self-test of a system update) no longer download
+  the Fruit Store list from GitHub.
 
 ## [1.6.2] - 2026-10-22
 

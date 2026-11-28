@@ -10,6 +10,7 @@ Name new records `YYYY-MM-DD-topic.md` and add them to the top of this list.
 
 | Date | Record | Scope |
 |---|---|---|
+| 2026-11-28 | [The Fruit Store checks every app each time it opens](2026-11-28-store-checks-on-opening.md) | Quick check from the release pages (no API calls unless a release changed), Store list in Updates / Available (New) / On this device, install waits behind the check; automated only |
 | 2026-11-28 | [Wi-Fi setup from a hotspot on the Orange Pi Zero 2W](2026-11-28-hotspot-orange-pi.md) | UWE5622 cannot serve a hotspot: transmit stall on every start, firmware crash when started during a scan; first start without a scan, stall check, chip recorded as *Not available*; verified on the board without a phone |
 | 2026-10-22 | [A new board found no radio to pair with](2026-10-22-radio-module-settings.md) | 1.6.2: one module back on factory settings (868 MHz) while `radio.json` said 920; the module is now compared at every boot; register dumps of both Orange Pis |
 | 2026-10-13 | [Settings → Wi-Fi shown twice](2026-10-13-wifi-chooser.md) | 1.6.1: the Wi-Fi app (1.2.0) opens on the network list from Settings; bundled apps follow the OS; both boards checked |

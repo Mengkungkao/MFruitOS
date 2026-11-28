@@ -6,9 +6,24 @@ something fails. Updating mFruit OS itself is in
 
 Where to find it on the device: **Fruit Store → app** (Open, Update, Roll back,
 Updates and versions, Reset app, Uninstall, and Delete data once uninstalled),
-also reachable from **Settings → Apps → app**; **Fruit Store → Update apps**
-checks every channel. CLI: `mfruitctl check`, `mfruitctl install`,
-`mfruitctl sideload`, `mfruitctl rollback|reset|uninstall|delete <app_id>`.
+also reachable from **Settings → Apps → app**. The Fruit Store lists every
+update first ([The Fruit Store](INSTALLATION.md#the-fruit-store-on-the-device));
+**Fruit Store → Update apps** shows every app's versions. CLI: `mfruitctl check`,
+`mfruitctl install`, `mfruitctl sideload`,
+`mfruitctl rollback|reset|uninstall|delete <app_id>`.
+
+## Update checks
+
+| Check | When | How |
+|---|---|---|
+| Full | every `updater.check_interval_hours` (12) while `updater.auto_check` is on, *Update apps → Check now*, `mfruitctl check` | each repository's release list from GitHub's API (one call each; tags when there is no release) |
+| Quick | each time the Fruit Store opens, and its *Check again* | each repository's release page on github.com (no API call); the API only when the page names a release the last lookup did not list, that lookup is older than the check interval, or pre-releases are on ([ADR 0017](../platform/ADR/0017-fruit-store-checks-on-opening.md)) |
+
+Both check mFruit OS and every installed app, and git checkouts against their
+branch. Unauthenticated, GitHub allows 60 API calls an hour per internet
+address, shared by every device and computer behind it. A check cut short by
+that limit runs again a minute after the limit resets. Results are kept in
+`cache/updates.json`, so the badges and the Store work offline.
 
 ## The pipeline
 

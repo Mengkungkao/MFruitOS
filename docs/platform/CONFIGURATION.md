@@ -55,8 +55,8 @@ python3 -m mfruitos.system.settings --dump-defaults > config/default.json
 | `led.idle_color` / `running_color` / `update_color` / `error_color` | blue / green / orange / red | LED colour name | colour per platform state |
 | `led.brightness` | 30 | 0–100 | LED brightness |
 | `audio.device` | `""` | string ≤64 | ALSA device for the speaker test and for playing back the microphone test (empty = default); the microphone test records from the Whisplay card itself |
-| `updater.auto_check` | true | bool | periodic update checks |
-| `updater.check_interval_hours` | 12 | 1–168 | check interval |
+| `updater.auto_check` | true | bool | automatic update checks: every check interval, and each time the Fruit Store opens ([Update checks](../apps/UPDATE_ROLLBACK.md#update-checks)) |
+| `updater.check_interval_hours` | 12 | 1–168 | check interval; also how long the Fruit Store's quick check reuses a repository's last API lookup |
 | `updater.include_prereleases` | false | bool | offer pre-release versions |
 | `updater.require_checksum` | false | bool | refuse downloads without a published SHA-256 |
 | `updater.keep_versions` | 2 | 1–5 | installed versions kept per app |

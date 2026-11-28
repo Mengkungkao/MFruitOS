@@ -71,6 +71,7 @@ class StoreTextTests(TempHomeTestCase):
         os_.settings = Settings(None)
         os_.registry = AppRegistry(self.paths, os_.settings, "1.4.0")
         os_.push, os_.updater, os_.start_job = Mock(), Mock(), Mock()
+        os_.check_updates = Mock()
         os_.run_task = lambda name, fn, done, error=None, lane="quick": done(fn()) \
             if name == "app-requirements" else None
         with patch.object(catalog, "entries", return_value=[entry()]), \
@@ -78,8 +79,9 @@ class StoreTextTests(TempHomeTestCase):
             screen = InstallAppScreen(os_)
             screen.redraw = Mock()
             screen.on_show()
-            row = screen.items()[0]
-            self.assertEqual((row.value, row.subtitle), ("Download", "Needs setup first"))
+            row = next(i for i in screen.items() if i.kind != "section")
+            self.assertEqual((row.label, row.value, row.subtitle),
+                             ("Chat", None, "Needs setup first"))
             row.action()
         dialog = os_.push.call_args.args[0]
         self.assertIn("setup-app.sh chat", dialog.message)

@@ -293,8 +293,11 @@ class InstallAppScreen(ListScreen):
             self._note_seen()
             self.check()
 
-    def check(self) -> None:
-        """Download the list again and check every installed app (and mFruit OS)."""
+    def check(self, asked: bool = False) -> None:
+        """Download the list again and check every installed app (and mFruit
+        OS). On opening (``asked`` False) the check is silent and follows
+        ``updater.auto_check``; *Check again* always checks and says what it
+        found."""
         os = self.os
         updater = getattr(os, "updater", None)
         if updater is None:
@@ -312,12 +315,12 @@ class InstallAppScreen(ListScreen):
             os.run_task("catalog-refresh", lambda: updater.refresh_catalog(force=True),
                         refreshed, failed)
         settings = getattr(os, "settings", None)
-        if hasattr(os, "check_updates") and (settings is None or
+        if hasattr(os, "check_updates") and (asked or settings is None or
                                              settings.get("updater.auto_check")):
-            os.check_updates(quiet=True, quick=True)
+            os.check_updates(quiet=not asked, quick=True)
 
     def _check_again(self) -> None:
-        self.check()
+        self.check(asked=True)
         self.redraw()
 
     def _note_seen(self) -> None:
