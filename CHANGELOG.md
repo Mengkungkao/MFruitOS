@@ -4,7 +4,7 @@ All notable changes to mFruit OS are documented here. Versions follow
 [Semantic Versioning](https://semver.org/). App versions are independent of
 the OS version.
 
-## Unreleased
+## [1.7.0] - 2026-11-28
 
 ### Added
 - **The Fruit Store checks for updates and new apps each time it opens.**

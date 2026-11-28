@@ -6,7 +6,7 @@ History: [docs/quality/records/](docs/quality/records/README.md) (the previous
 hand-off is preserved verbatim in
 [2026-10-01-handoff.md](docs/quality/records/2026-10-01-handoff.md)).
 
-## Session 2026-11-28 — the Fruit Store checks every app each time it opens (uncommitted; the owner commits)
+## Session 2026-11-28 — the Fruit Store checks every app each time it opens (committed 7a7cc47, 62aa4bb; version 1.7.0 prepared, uncommitted)
 
 The owner: starting the Fruit Store must always check every app (and apps
 added later) for a new version, and the Store's screen should be easier to
@@ -24,13 +24,14 @@ use ([ADR 0017](docs/platform/ADR/0017-fruit-store-checks-on-opening.md),
 | F7 | Negative controls: 8, each fails without its protection | DONE |
 | F8 | On a board: open the Store, see the check, an update, *New*, an install during the check | NOT VERIFIED (not deployed) |
 
-Note: during this session someone staged an earlier state of the source
-files (`git diff --cached`); `services.py` and `updater.py` changed after
-that. Stage again before committing.
+| F9 | Owner: "it doesn't show up new update on device". Cause: pushed as 1.6.2, whose release already existed, so `release.yml` published nothing; .130 (16:14) runs `1.6.2-local20261128002547`, its check worked (online, all apps at their newest: mCode 0.3.0, RadioConnect 0.6.2, AI Chatbot 1.1.1, mDisplay 0.4.1), mFruit OS latest v1.6.2. Version raised to **1.7.0** (`manifest.json`, `mfruitos/__init__.py`, CHANGELOG `## [1.7.0] - 2026-11-28` = release notes); check.sh all passed | DONE (uncommitted) |
 
-Next: deploy to a board (`scripts/deploy.sh`), open the Store with an app
-that has a newer release, and record it. The owner commits and decides when
-to release.
+Next: the owner commits and pushes 1.7.0. The release workflow then
+publishes v1.7.0, which also carries the hotspot setup and its system setup
+(polkit, `dnsmasq-base`, DNS rule, port 80), applied on devices by
+`mfruit-system-apply`. On a 1.6.2 device: Settings → General → Software
+Update → Check now (the 1.6.2 Store does not check on opening), update,
+then open the Fruit Store and record F8.
 
 ## Session 2026-11-27 — Wi-Fi setup from a hotspot with QR codes (committed as 838d7ae; the board fixes as b904a1c)
 
