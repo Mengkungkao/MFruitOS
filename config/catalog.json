@@ -80,5 +80,21 @@
     "system_packages": [
       "python3-pil"
     ]
+  },
+  {
+    "id": "mlearning",
+    "name": "mLearning",
+    "description": "Your English teacher: talk, get corrections and practise; needs an OpenAI key",
+    "repository": "https://github.com/Mengkungkao/mLearning",
+    "ref": "e46aa0bc260a282294b0ad8e5c6b729e1f07d37a",
+    "url": "https://github.com/Mengkungkao/mLearning/releases/download/v0.1.0/mlearning-0.1.0.tar.gz",
+    "sha256": "7832679fab577c267f61769927c7bc4a36b8dcb03cd129232bbe7e1f214fd723",
+    "native": true,
+    "version": "0.1.0",
+    "system_packages": [
+      "alsa-utils",
+      "python3-numpy",
+      "python3-pil"
+    ]
   }
 ]
