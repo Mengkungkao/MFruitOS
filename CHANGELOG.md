@@ -4,6 +4,15 @@ All notable changes to mFruit OS are documented here. Versions follow
 [Semantic Versioning](https://semver.org/). App versions are independent of
 the OS version.
 
+## Unreleased
+
+### Added
+- **mLearning in the Fruit Store** (0.1.0, `Mengkungkao/mLearning`): a
+  voice-first English teacher: free conversation, role-plays, job interviews
+  and listening practice, with corrections on the screen. It needs an OpenAI
+  API key in its `.env` file, and `alsa-utils`, `python3-numpy` and
+  `python3-pil`. The hourly catalogue sync follows its later releases.
+
 ## [1.7.0] - 2026-11-28
 
 ### Added
